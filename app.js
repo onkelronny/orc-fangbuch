@@ -8,6 +8,7 @@ const ICONS = {
   send: '<path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z"/><path d="M20.7 3.3 9.34 14.66"/>',
   camera: '<path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/>',
   'map-pin': '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
   download: '<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',
   fish: '<path d="M6.5 12c.94-3.46 4.94-6 8.5-6s6.06 2.54 7 6c-.94 3.47-3.44 6-7 6s-7.56-2.53-8.5-6"/><path d="M18 12v.5"/><path d="M16 17.93a9.77 9.77 0 0 1 0-11.86"/><path d="M7 10.67C7 8 5.58 5.97 2.73 5.5c-1 1.5-1 5 .23 6.5-1.24 1.5-1.24 5-.23 6.5C5.58 18.03 7 16 7 13.33"/>',
 };
@@ -220,8 +221,11 @@ $('pull2').onchange = ev => $('pull').onchange(ev);
 $('pull').onchange = async ev => {
   const file = ev.target.files?.[0]; ev.target.value = ''; $('pull-hint').hidden = true;
   if (!file) return;
+  await applyStand(await file.text());
+};
+async function applyStand(text, quiet = false) {
   let data;
-  try { data = JSON.parse(await file.text()); } catch { return toast('Falsche Datei. Bitte in Drive › Startseite › „ZUM HANDY“ die Datei „Fangbuch“ wählen.', true); }
+  try { data = JSON.parse(text); } catch { return toast('Falsche Datei. Bitte in Drive › Startseite › „ZUM HANDY“ die Datei „Fangbuch“ wählen.', true); }
   if (data?.typ === 'orc-fangbuch') return toast('Das ist eine Datei, die du selbst vom Handy gesendet hast. Bitte im Ordner „ZUM HANDY“ die Datei „Fangbuch“ wählen.', true);
   if (data?.typ !== 'orc-fangbuch-stand' || !Array.isArray(data.entries)) return toast('Falsche Datei. Bitte in Drive › Startseite › „ZUM HANDY“ die Datei „Fangbuch“ wählen.', true);
   const local = new Map((await all()).map(f => [f.id, f]));
@@ -241,15 +245,77 @@ $('pull').onchange = async ev => {
   localStorage.lastPull = Date.now(); pullReminder();
   await render();
   const parts = [neu && `${neu} neu`, geaendert && `${geaendert} geändert`, weg && `${weg} gelöscht`].filter(Boolean);
+  if (quiet && !parts.length) return;
   toast((parts.length ? 'Vom ORC übernommen: ' + parts.join(', ') + '.' : 'Alles schon auf dem neuesten Stand.') + (behalten ? ` ${behalten} noch nicht gesendete Handy-Änderung(en) behalten.` : ''));
+}
+
+// ---------- Abgleich über Google (nur Lesen) ----------
+// Die App meldet sich mit Ronnys Freigabe bei Google an (Bereich drive.readonly = Drive nur LESEN, nichts ändern/löschen)
+// und liest Startseite › ZUM HANDY › Fangbuch.txt selbst. Google gibt einer Web-App den Zugang je 1 Std.
+const GOOGLE_CLIENT_ID = window.ORC_CONFIG?.googleClientId || '';
+let gToken = null, gExpires = 0, tokenClient = null;
+try { const t = JSON.parse(sessionStorage.gTok || 'null'); if (t && t.exp > Date.now() + 60e3) { gToken = t.tok; gExpires = t.exp; } } catch { /* nichts */ }
+function gReady() { return !!(window.google?.accounts?.oauth2); }
+function gButton() {
+  const on = !!GOOGLE_CLIENT_ID;
+  $('gsync').hidden = !on;
+  if (!on) return;
+  const valid = gToken && gExpires > Date.now() + 60e3;
+  $('gsync-txt').textContent = valid ? 'Mit ORC abgleichen' : (localStorage.gConnected ? 'Verbinden & abgleichen' : 'Mit Google verbinden');
+  // Mit Google-Abgleich braucht es die Datei-Erinnerung nicht
+  if (localStorage.gConnected) $('pullbox').hidden = true;
+}
+function getToken() {
+  return new Promise((ok, no) => {
+    if (gToken && gExpires > Date.now() + 60e3) return ok(gToken);
+    if (!gReady()) return no(new Error('Google-Anmeldung lädt noch. Bitte gleich nochmal tippen (Netz nötig).'));
+    tokenClient ||= google.accounts.oauth2.initTokenClient({ client_id: GOOGLE_CLIENT_ID, scope: 'https://www.googleapis.com/auth/drive.readonly', callback: () => {} });
+    tokenClient.callback = r => {
+      if (r.error) return no(new Error('Google hat die Anmeldung nicht erlaubt (' + r.error + ').'));
+      gToken = r.access_token; gExpires = Date.now() + (Number(r.expires_in) || 3600) * 1000;
+      sessionStorage.gTok = JSON.stringify({ tok: gToken, exp: gExpires }); localStorage.gConnected = '1';
+      ok(gToken);
+    };
+    tokenClient.error_callback = e => no(new Error(e?.type === 'popup_closed' ? 'Anmeldung abgebrochen.' : 'Anmeldung nicht möglich.'));
+    tokenClient.requestAccessToken({ prompt: localStorage.gConnected ? '' : 'consent' });
+  });
+}
+async function gapi(url, tok) {
+  const r = await fetch(url, { headers: { Authorization: 'Bearer ' + tok } });
+  if (r.status === 401) { gToken = null; sessionStorage.removeItem('gTok'); throw new Error('Google-Zugang abgelaufen. Bitte nochmal tippen.'); }
+  if (!r.ok) throw new Error('Google Drive antwortet nicht (' + r.status + ').');
+  return r;
+}
+const gq = s => "'" + s.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+async function gSync(quiet = false) {
+  if (!navigator.onLine) { if (!quiet) toast('Kein Netz. Abgleich geht, sobald du Netz hast.', true); return; }
+  const tok = await getToken();
+  const list = async query => (await (await gapi('https://www.googleapis.com/drive/v3/files?' + new URLSearchParams({ q: query, fields: 'files(id,name,modifiedTime)', orderBy: 'modifiedTime desc', pageSize: '10' }), tok)).json()).files || [];
+  const dirs = await list(`name = ${gq('ZUM HANDY')} and mimeType = 'application/vnd.google-apps.folder' and trashed = false`);
+  let file = null;
+  for (const d of dirs) { const f = (await list(`${gq(d.id)} in parents and name contains ${gq('Fangbuch')} and trashed = false`))[0]; if (f && (!file || f.modifiedTime > file.modifiedTime)) file = f; }
+  if (!file) { if (!quiet) toast('In Drive gibt es noch keinen Ordner „ZUM HANDY“ mit „Fangbuch“. Bitte ORC am PC aktualisieren und das Fangbuch einmal öffnen.', true); return; }
+  if (quiet && localStorage.gLastFile === file.id + file.modifiedTime) return; // nichts Neues
+  const text = await (await gapi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`, tok)).text();
+  await applyStand(text, quiet);
+  localStorage.gLastFile = file.id + file.modifiedTime;
+  localStorage.lastPull = Date.now();
+}
+$('gsync').onclick = async () => {
+  $('gsync').disabled = true;
+  try { await gSync(false); } catch (e) { toast(e.message, true); }
+  finally { $('gsync').disabled = false; gButton(); }
 };
+// Beim Öffnen: Ist der Zugang noch gültig (unter 1 Std.), still abgleichen
+async function autoSync() { gButton(); if (GOOGLE_CLIENT_ID && gToken && gExpires > Date.now() + 60e3) { try { await gSync(true); } catch { /* still */ } gButton(); } }
 
 // ---------- Start ----------
 function net() { $('net').textContent = navigator.onLine ? '' : 'ohne Netz'; $('net').classList.toggle('off', !navigator.onLine); }
 addEventListener('online', net); addEventListener('offline', net); net();
 paintIcons();
 pullReminder();
-document.addEventListener('visibilitychange', () => { if (!document.hidden) pullReminder(); });
+autoSync();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { pullReminder(); autoSync(); } });
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 render();

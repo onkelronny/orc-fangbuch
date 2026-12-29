@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f110d">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.open-meteo.com https://archive-api.open-meteo.com https://geocoding-api.open-meteo.com; style-src 'self'; script-src 'self'; font-src 'self'; manifest-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://www.googleapis.com https://accounts.google.com https://api.open-meteo.com https://archive-api.open-meteo.com https://geocoding-api.open-meteo.com; style-src 'self' https://accounts.google.com; script-src 'self' https://accounts.google.com; font-src 'self'; manifest-src 'self'; frame-src https://accounts.google.com">
 <title>Fangbuch · ORC</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -19,6 +19,7 @@
 </header>
 
 <main>
+  <button id="gsync" class="gsync" hidden><span data-icon="refresh"></span> <span id="gsync-txt">Mit ORC abgleichen</span></button>
   <button id="new" class="big"><span data-icon="plus"></span> Neuer Fang</button>
 
   <section id="pullbox" class="card pullbox" hidden>
@@ -79,6 +80,8 @@
 <datalist id="fishes"><option>Karpfen</option><option>Spiegelkarpfen</option><option>Schuppenkarpfen</option><option>Graskarpfen</option><option>Schleie</option><option>Brasse</option><option>Wels</option><option>Hecht</option><option>Zander</option><option>Aal</option></datalist>
 <datalist id="lakes"></datalist><datalist id="baits"></datalist><datalist id="rigs"></datalist>
 <div id="toast" class="toast" role="status"></div>
+<script src="config.js"></script>
+<script src="https://accounts.google.com/gsi/client" async></script>
 <script src="app.js"></script>
 </body>
 </html>
