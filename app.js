@@ -190,7 +190,7 @@ $('send').onclick = async () => {
   const file = new File([JSON.stringify(data)], name, { type: 'text/plain' });
   let ok = false;
   if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: 'Fänge für ORC' }); ok = true; }
+    try { await navigator.share({ files: [file] }); ok = true; }
     catch (e) { if (e.name === 'AbortError') return toast('Abgebrochen. Die Fänge bleiben auf dem Handy.'); }
   }
   if (!ok) { // Ersatz: Datei herunterladen, dann in der Drive-App hochladen
