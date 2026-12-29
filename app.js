@@ -177,20 +177,25 @@ $('form').onsubmit = async ev => {
   const changed = !editing || ['date', 'time', 'lake', 'lat'].some(k => editing[k] !== f[k]);
   $('dlg').close();
   if (changed || !f.weather) { try { f.weather = await weatherFor(f); } catch { f.weather = null; } }
-  await put(f); render();
+  await put(f); await render();
   toast(f.weather ? 'Gespeichert, mit Wetter.' : 'Gespeichert. Das Wetter holt ORC später nach.');
+  setTimeout(tryAutoSend, 1500);
 };
 
 // ---------- An ORC senden ----------
+const openFaenge = () => FAENGE.filter(f => !f.sentAt || f.updated > f.sentAt);
+function exportFile(open) {
+  const now = new Date();
+  const data = { typ: 'orc-fangbuch', version: 1, exported: now.toISOString(), entries: open.map(({ sentAt, orcPhoto, photoFromOrc, photoName, ...e }) => photoFromOrc ? { ...e, photoData: undefined } : e) };
+  return { name: `ORC-Fang-${ymd(now)}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.txt`, text: JSON.stringify(data) };
+}
 $('send').onclick = async () => {
   const open = FAENGE.filter(f => !f.sentAt || f.updated > f.sentAt);
   if (!open.length) return;
   // Fehlendes Wetter jetzt nachholen, wenn Netz da ist
   for (const f of open) if (!f.weather) { try { f.weather = await weatherFor(f); if (f.weather) await put(f); } catch { /* ORC holt es nach */ } }
-  const now = new Date();
-  const data = { typ: 'orc-fangbuch', version: 1, exported: now.toISOString(), entries: open.map(({ sentAt, orcPhoto, photoFromOrc, ...e }) => photoFromOrc ? { ...e, photoData: undefined } : e) };
-  const name = `faenge-${ymd(now)}-${pad(now.getHours())}${pad(now.getMinutes())}.txt`;
-  const file = new File([JSON.stringify(data)], name, { type: 'text/plain' });
+  const { name, text } = exportFile(open);
+  const file = new File([text], name, { type: 'text/plain' });
   let ok = false;
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); ok = true; }
@@ -255,8 +260,10 @@ async function applyStand(text, quiet = false) {
 // Die App meldet sich mit Ronnys Freigabe bei Google an (Bereich drive.readonly = Drive nur LESEN, nichts ändern/löschen)
 // und liest Startseite › ZUM HANDY › Fangbuch.txt selbst. Google gibt einer Web-App den Zugang je 1 Std.
 const GOOGLE_CLIENT_ID = window.ORC_CONFIG?.googleClientId || '';
+// drive.readonly = alles nur LESEN; drive.file = nur Dateien ÄNDERN/ANLEGEN, die diese App selbst angelegt hat (zum Senden)
+const SCOPES = 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file', SCOPE_V = '2';
 let gToken = null, gExpires = 0, tokenClient = null;
-try { const t = JSON.parse(localStorage.gTok || 'null'); if (t && t.exp > Date.now() + 60e3) { gToken = t.tok; gExpires = t.exp; } } catch { /* nichts */ }
+try { const t = JSON.parse(localStorage.gTok || 'null'); if (t && t.exp > Date.now() + 60e3 && localStorage.gScopeV === SCOPE_V) { gToken = t.tok; gExpires = t.exp; } } catch { /* nichts */ }
 function gReady() { return !!(window.google?.accounts?.oauth2); }
 function gButton() {
   const on = !!GOOGLE_CLIENT_ID;
@@ -271,15 +278,18 @@ function getToken() {
   return new Promise((ok, no) => {
     if (gToken && gExpires > Date.now() + 60e3) return ok(gToken);
     if (!gReady()) return no(new Error('Google-Anmeldung lädt noch. Bitte gleich nochmal tippen (Netz nötig).'));
-    tokenClient ||= google.accounts.oauth2.initTokenClient({ client_id: GOOGLE_CLIENT_ID, scope: 'https://www.googleapis.com/auth/drive.readonly', callback: () => {} });
+    tokenClient ||= google.accounts.oauth2.initTokenClient({ client_id: GOOGLE_CLIENT_ID, scope: SCOPES, callback: () => {} });
     tokenClient.callback = r => {
       if (r.error) return no(new Error('Google hat die Anmeldung nicht erlaubt (' + r.error + ').'));
+      localStorage.gCanWrite = google.accounts.oauth2.hasGrantedAllScopes(r, 'https://www.googleapis.com/auth/drive.file') ? '1' : '';
+      localStorage.gScopeV = SCOPE_V;
       gToken = r.access_token; gExpires = Date.now() + (Number(r.expires_in) || 3600) * 1000;
       localStorage.gTok = JSON.stringify({ tok: gToken, exp: gExpires }); localStorage.gConnected = '1';
       ok(gToken);
     };
     tokenClient.error_callback = e => no(new Error(e?.type === 'popup_closed' ? 'Anmeldung abgebrochen.' : 'Anmeldung nicht möglich.'));
-    tokenClient.requestAccessToken({ prompt: localStorage.gConnected ? '' : 'consent' });
+    // Neue Freigabe (Senden) noch nicht erteilt → einmal Zustimmung zeigen
+    tokenClient.requestAccessToken({ prompt: localStorage.gConnected && localStorage.gScopeV === SCOPE_V ? '' : 'consent' });
   });
 }
 async function gapi(url, tok) {
@@ -324,15 +334,42 @@ async function gPhotos(tok, list, quiet = false) {
 }
 $('gsync').onclick = async () => {
   $('gsync').disabled = true;
-  try { await gSync(false); } catch (e) { toast(e.message, true); }
+  try { await gSync(false); await gUpload(false); } catch (e) { toast(e.message, true); }
   finally { $('gsync').disabled = false; gButton(); }
 };
+// Automatisch senden: Datei per Google nach Startseite › VOM HANDY hochladen (drive.file).
+// Darf die App dort nichts anlegen, landet sie in „Meine Ablage“; ORC holt sie auch dort ab und räumt sie weg.
+async function gUpload(quiet = false) {
+  if (!GOOGLE_CLIENT_ID || !localStorage.gCanWrite || !navigator.onLine) return false;
+  const open = openFaenge(); if (!open.length) return true;
+  for (const f of open) if (!f.weather) { try { f.weather = await weatherFor(f); if (f.weather) await put(f); } catch { /* ORC holt es nach */ } }
+  const tok = await getToken();
+  const { name, text } = exportFile(open);
+  const dirs = (await (await gapi('https://www.googleapis.com/drive/v3/files?' + new URLSearchParams({ q: `name = ${gq('VOM HANDY')} and mimeType = 'application/vnd.google-apps.folder' and trashed = false`, fields: 'files(id)', pageSize: '5' }), tok)).json()).files || [];
+  const send = async parents => {
+    const meta = { name, mimeType: 'text/plain', ...(parents ? { parents } : {}) };
+    const b = 'orcfang' + Math.random().toString(36).slice(2);
+    const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${text}\r\n--${b}--`;
+    return fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'multipart/related; boundary=' + b }, body });
+  };
+  let r = dirs[0] ? await send([dirs[0].id]) : null;
+  if (!r || !r.ok) r = await send(null); // Ersatz: Meine Ablage
+  if (r.status === 401 || r.status === 403) { if (r.status === 401) { gToken = null; localStorage.removeItem('gTok'); } throw new Error('Senden nicht erlaubt (' + r.status + '). Bitte „Verbinden“ tippen und das Anlegen von Dateien erlauben.'); }
+  if (!r.ok) throw new Error('Senden an Drive fehlgeschlagen (' + r.status + ').');
+  const t = new Date().toISOString();
+  for (const f of open) { f.sentAt = t; await put(f); }
+  await render();
+  toast(open.length === 1 ? '1 Fang automatisch an ORC gesendet.' : `${open.length} Fänge automatisch an ORC gesendet.`);
+  return true;
+}
+async function tryAutoSend() { try { if (gToken && gExpires > Date.now() + 60e3) await gUpload(true); } catch (e) { toast(e.message, true); } }
+
 // Beim Öffnen: Ist der Zugang noch gültig (unter 1 Std.), still abgleichen
-async function autoSync() { gButton(); if (GOOGLE_CLIENT_ID && gToken && gExpires > Date.now() + 60e3) { try { await gSync(true); } catch { /* still */ } gButton(); } }
+async function autoSync() { gButton(); if (GOOGLE_CLIENT_ID && gToken && gExpires > Date.now() + 60e3) { try { await gSync(true); } catch { /* still */ } await tryAutoSend(); gButton(); } }
 
 // ---------- Start ----------
 function net() { $('net').textContent = navigator.onLine ? '' : 'ohne Netz'; $('net').classList.toggle('off', !navigator.onLine); }
-addEventListener('online', net); addEventListener('offline', net); net();
+addEventListener('online', () => { net(); autoSync(); }); addEventListener('offline', net); net();
 paintIcons();
 pullReminder();
 autoSync();
