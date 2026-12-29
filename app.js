@@ -235,7 +235,7 @@ async function applyStand(text, quiet = false) {
   for (const e of data.entries) {
     if (!e?.id) continue;
     const f = local.get(e.id);
-    if (f && (!f.sentAt || f.updated > f.sentAt)) { behalten++; continue; } // Handy-Änderung noch nicht im ORC → nicht überschreiben
+    if (f && (!f.sentAt || f.updated > f.sentAt)) { behalten++; if ((f.orcPhoto || '') !== (e.photo || '')) { f.orcPhoto = e.photo || ''; await put(f); } continue; } // Handy-Änderung noch nicht im ORC → nicht überschreiben, nur Fotoverweis merken
     const stamp = e.updated || data.exported;
     if (f && (f.orcPhoto || '') === (e.photo || '') && keys.every(k => JSON.stringify(f[k] ?? null) === JSON.stringify(e[k] ?? null))) continue;
     const g = { ...(f || { photoData: null }), id: e.id, updated: stamp, sentAt: stamp };
@@ -297,27 +297,30 @@ async function gSync(quiet = false) {
   let file = null;
   for (const d of dirs) { const f = (await list(`${gq(d.id)} in parents and name contains ${gq('Fangbuch')} and trashed = false`))[0]; if (f && (!file || f.modifiedTime > file.modifiedTime)) file = f; }
   if (!file) { if (!quiet) toast('In Drive gibt es noch keinen Ordner „ZUM HANDY“ mit „Fangbuch“. Bitte ORC am PC aktualisieren und das Fangbuch einmal öffnen.', true); return; }
-  if (quiet && localStorage.gLastFile === file.id + file.modifiedTime) return gPhotos(tok, list); // Stand unverändert
+  if (quiet && localStorage.gLastFile === file.id + file.modifiedTime) return gPhotos(tok, list, true); // Stand unverändert
   const text = await (await gapi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`, tok)).text();
   await applyStand(text, quiet);
   localStorage.gLastFile = file.id + file.modifiedTime;
-  await gPhotos(tok, list);
+  await gPhotos(tok, list, quiet);
   localStorage.lastPull = Date.now();
 }
 // Fotos der ORC-Fänge aus Drive (Startseite › fangbuch-fotos) holen und fürs Handy verkleinern
-async function gPhotos(tok, list) {
-  const need = (await all()).filter(f => f.orcPhoto && (!f.photoData || (f.photoFromOrc && f.photoName !== f.orcPhoto)) && !(f.photoData && !f.photoFromOrc));
-  let n = 0;
+async function gPhotos(tok, list, quiet = false) {
+  const mine = await all();
+  const need = mine.filter(f => f.orcPhoto && !(f.photoData && !f.photoFromOrc) && (!f.photoData || f.photoName !== f.orcPhoto));
+  let n = 0; const fehler = [];
   for (const f of need.slice(0, 40)) {
     try {
       const hit = (await list(`name = ${gq(f.orcPhoto)} and trashed = false`))[0];
-      if (!hit) continue;
+      if (!hit) { fehler.push('Foto „' + f.orcPhoto.slice(-12) + '“ nicht in Drive gefunden'); continue; }
       const blob = await (await gapi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(hit.id)}?alt=media`, tok)).blob();
       f.photoData = await shrink(blob, 1600); f.photoFromOrc = true; f.photoName = f.orcPhoto;
       await put(f); n++;
-    } catch { /* nächstes Mal */ }
+    } catch (e) { fehler.push(e.message || String(e)); }
   }
-  if (n) { await render(); toast(n === 1 ? '1 Foto vom ORC geholt.' : `${n} Fotos vom ORC geholt.`); }
+  localStorage.gPhotoInfo = JSON.stringify({ at: new Date().toISOString(), need: need.length, ok: n, fehler, ohneVerweis: mine.filter(f => !f.photoData && !f.orcPhoto).length });
+  if (n) await render();
+  if (n || (!quiet && fehler.length)) toast((n ? (n === 1 ? '1 Foto vom ORC geholt.' : `${n} Fotos vom ORC geholt.`) : '') + (fehler.length ? ' Foto-Problem: ' + fehler[0] : ''), !!fehler.length && !n);
 }
 $('gsync').onclick = async () => {
   $('gsync').disabled = true;
