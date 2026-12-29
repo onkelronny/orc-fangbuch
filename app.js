@@ -189,7 +189,7 @@ $('form').onsubmit = async ev => {
 };
 
 // ---------- An ORC senden ----------
-const openFaenge = () => FAENGE.filter(f => isOpen(f) || (isUnconfirmed(f) && Date.now() - Date.parse(f.sentAt) > 120e3));
+const openFaenge = () => FAENGE.filter(f => isOpen(f) || (isUnconfirmed(f) && Date.now() - Date.parse(f.sentAt) > 30 * 60e3));
 function exportFile(open) {
   const now = new Date();
   const data = { typ: 'orc-fangbuch', version: 1, exported: now.toISOString(), entries: open.map(({ sentAt, orcPhoto, photoFromOrc, photoName, ...e }) => photoFromOrc ? { ...e, photoData: undefined } : e) };
@@ -399,7 +399,7 @@ async function tryAutoSend() { try { if (gToken && gExpires > Date.now() + 60e3)
 async function autoSync() { gButton(); if (GOOGLE_CLIENT_ID && gToken && gExpires > Date.now() + 60e3) { try { await gSync(true); } catch { /* still */ } await tryAutoSend(); gButton(); } }
 
 // ---------- Start ----------
-const APP_VERSION = '1.8';
+const APP_VERSION = '1.9';
 function net() { $('net').textContent = navigator.onLine ? '' : 'ohne Netz'; $('net').classList.toggle('off', !navigator.onLine); }
 addEventListener('online', () => { net(); autoSync(); }); addEventListener('offline', net); net();
 paintIcons();
@@ -412,6 +412,16 @@ if ('serviceWorker' in navigator) {
   // Neue App-Version: sofort übernehmen und neu laden (auch wenn die App nur aus dem Hintergrund geholt wird)
   let reloading = false, hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloading) { reloading = true; location.reload(); } hadController = true; });
-  navigator.serviceWorker.register('sw.js').then(reg => document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); }));
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); }));
 }
+// „Nach Update suchen“: Zwischenspeicher leeren und frisch laden (Fänge bleiben, die liegen in IndexedDB)
+$('upd').onclick = async () => {
+  if (!navigator.onLine) return toast('Kein Netz.', true);
+  toast('Suche nach Update …');
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update();
+    for (const k of await caches.keys()) await caches.delete(k);
+  } catch { /* egal */ }
+  location.replace(location.pathname + '?v=' + Date.now());
+};
 render();
