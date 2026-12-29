@@ -114,7 +114,10 @@ async function render() {
     c.onclick = () => openDlg(f);
     L.append(c);
   }
-  const n = FAENGE.filter(f => isOpen(f) || isUnconfirmed(f)).length;
+  // „unterwegs“ braucht kein Zutun (wird bei Bedarf selbst neu gesendet) → Sendefeld nur für wirklich offene Fänge
+  const n = FAENGE.filter(f => isOpen(f) || (isUnconfirmed(f) && !localStorage.gCanWrite)).length;
+  const auto = !!(GOOGLE_CLIENT_ID && localStorage.gCanWrite);
+  $('send-hint').textContent = auto ? 'Geht direkt in deinen Drive-Ordner Startseite › VOM HANDY. Du musst nichts auswählen.' : 'Im Teilen-Menü Drive wählen und den Ordner Startseite › VOM HANDY nehmen. ORC übernimmt die Fänge dann von selbst.';
   $('sendbox').hidden = n === 0;
   $('open-n').textContent = n === 1 ? '1 Fang' : `${n} Fänge`;
   fillLists();
@@ -193,6 +196,14 @@ function exportFile(open) {
   return { name: `ORC-Fang-${ymd(now)}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.txt`, text: JSON.stringify(data) };
 }
 $('send').onclick = async () => {
+  // Verbunden mit Senderecht: direkt hochladen, ohne Teilen-Menü und ohne Ordnersuche
+  if (GOOGLE_CLIENT_ID && localStorage.gCanWrite) {
+    $('send').disabled = true;
+    try { FAENGE.forEach(f => { if (isUnconfirmed(f)) f.sentAt = '1970-01-01T00:00:00Z'; }); if (!(await gUpload(false))) toast('Kein Netz. Der Fang geht raus, sobald du Netz hast.'); }
+    catch (e) { toast(e.message, true); }
+    finally { $('send').disabled = false; }
+    return;
+  }
   const open = FAENGE.filter(f => isOpen(f) || isUnconfirmed(f));
   if (!open.length) return;
   // Fehlendes Wetter jetzt nachholen, wenn Netz da ist
@@ -388,7 +399,7 @@ async function tryAutoSend() { try { if (gToken && gExpires > Date.now() + 60e3)
 async function autoSync() { gButton(); if (GOOGLE_CLIENT_ID && gToken && gExpires > Date.now() + 60e3) { try { await gSync(true); } catch { /* still */ } await tryAutoSend(); gButton(); } }
 
 // ---------- Start ----------
-const APP_VERSION = '1.7';
+const APP_VERSION = '1.8';
 function net() { $('net').textContent = navigator.onLine ? '' : 'ohne Netz'; $('net').classList.toggle('off', !navigator.onLine); }
 addEventListener('online', () => { net(); autoSync(); }); addEventListener('offline', net); net();
 paintIcons();
