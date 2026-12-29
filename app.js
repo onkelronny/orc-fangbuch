@@ -271,12 +271,14 @@ function gButton() {
   if (!on) return;
   const valid = gToken && gExpires > Date.now() + 60e3;
   $('gsync-txt').textContent = valid ? 'Mit ORC abgleichen' : (localStorage.gConnected ? 'Verbinden & abgleichen' : 'Mit Google verbinden');
+  // Verbunden, aber Senden (noch) nicht erlaubt → eigener Knopf, der Google neu fragt
+  $('gwrite').hidden = !(localStorage.gConnected && !localStorage.gCanWrite);
   // Mit Google-Abgleich braucht es die Datei-Erinnerung nicht
   if (localStorage.gConnected) $('pullbox').hidden = true;
 }
-function getToken() {
+function getToken(force = false) {
   return new Promise((ok, no) => {
-    if (gToken && gExpires > Date.now() + 60e3) return ok(gToken);
+    if (!force && gToken && gExpires > Date.now() + 60e3) return ok(gToken);
     if (!gReady()) return no(new Error('Google-Anmeldung lädt noch. Bitte gleich nochmal tippen (Netz nötig).'));
     tokenClient ||= google.accounts.oauth2.initTokenClient({ client_id: GOOGLE_CLIENT_ID, scope: SCOPES, callback: () => {} });
     tokenClient.callback = r => {
@@ -289,7 +291,7 @@ function getToken() {
     };
     tokenClient.error_callback = e => no(new Error(e?.type === 'popup_closed' ? 'Anmeldung abgebrochen.' : 'Anmeldung nicht möglich.'));
     // Neue Freigabe (Senden) noch nicht erteilt → einmal Zustimmung zeigen
-    tokenClient.requestAccessToken({ prompt: localStorage.gConnected && localStorage.gScopeV === SCOPE_V ? '' : 'consent' });
+    tokenClient.requestAccessToken({ prompt: !force && localStorage.gConnected && localStorage.gScopeV === SCOPE_V && localStorage.gCanWrite ? '' : 'consent' });
   });
 }
 async function gapi(url, tok) {
@@ -332,6 +334,14 @@ async function gPhotos(tok, list, quiet = false) {
   if (n) await render();
   if (n || (!quiet && fehler.length)) toast((n ? (n === 1 ? '1 Foto vom ORC geholt.' : `${n} Fotos vom ORC geholt.`) : '') + (fehler.length ? ' Foto-Problem: ' + fehler[0] : ''), !!fehler.length && !n);
 }
+$('gwrite').onclick = async () => {
+  try {
+    await getToken(true);
+    if (!localStorage.gCanWrite) toast('Senden ist noch nicht erlaubt. Bitte bei Google auch das Häkchen für „Dateien anlegen“ setzen.', true);
+    else { toast('Senden erlaubt. Neue Fänge gehen jetzt automatisch an ORC.'); await gUpload(false); }
+  } catch (e) { toast(e.message, true); }
+  gButton();
+};
 $('gsync').onclick = async () => {
   $('gsync').disabled = true;
   try { await gSync(false); await gUpload(false); } catch (e) { toast(e.message, true); }
@@ -368,12 +378,19 @@ async function tryAutoSend() { try { if (gToken && gExpires > Date.now() + 60e3)
 async function autoSync() { gButton(); if (GOOGLE_CLIENT_ID && gToken && gExpires > Date.now() + 60e3) { try { await gSync(true); } catch { /* still */ } await tryAutoSend(); gButton(); } }
 
 // ---------- Start ----------
+const APP_VERSION = '1.6';
 function net() { $('net').textContent = navigator.onLine ? '' : 'ohne Netz'; $('net').classList.toggle('off', !navigator.onLine); }
 addEventListener('online', () => { net(); autoSync(); }); addEventListener('offline', net); net();
 paintIcons();
+$('ver').textContent = 'App-Version ' + APP_VERSION + (GOOGLE_CLIENT_ID ? (localStorage.gCanWrite ? ' · Senden automatisch' : ' · Senden von Hand') : '');
 pullReminder();
 autoSync();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { pullReminder(); autoSync(); } });
 navigator.storage?.persist?.();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator) {
+  // Neue App-Version: sofort übernehmen und neu laden (auch wenn die App nur aus dem Hintergrund geholt wird)
+  let reloading = false, hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloading) { reloading = true; location.reload(); } hadController = true; });
+  navigator.serviceWorker.register('sw.js').then(reg => document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); }));
+}
 render();
