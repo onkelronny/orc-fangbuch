@@ -198,12 +198,15 @@ addEventListener('keydown', e => { if ($('viewer').hidden) return; if (e.key ===
 $('v-share').onclick = async () => {
   const f = VIEW[vi]; if (!f) return;
   try {
-    const blob = await (await fetch(f.photoData)).blob();
-    const file = new File([blob], `Fang-${f.date}.jpg`, { type: 'image/jpeg' });
+    // Ohne await vor share(): sonst zählt der Tipp nicht mehr als Auslöser (und fetch(data:) verbietet die CSP)
+    const [head, b64] = f.photoData.split(','), bin = atob(b64), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const type = (head.match(/data:([^;]+)/) || [])[1] || 'image/jpeg';
+    const file = new File([u8], `Fang-${f.date}.${type.includes('png') ? 'png' : 'jpg'}`, { type });
     const c = caption(f);
     if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], text: `${c.t} · ${new Date(f.date + 'T12:00:00').toLocaleDateString('de-DE')}` }); // ohne See und Köder: der Spot bleibt geheim
-    else toast('Teilen geht auf diesem Gerät nicht.', true);
-  } catch (e) { if (e.name !== 'AbortError') toast('Teilen nicht möglich.', true); }
+    else { const a = el('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.append(a); a.click(); a.remove(); toast('Foto gespeichert (Downloads).'); }
+  } catch (e) { if (e.name !== 'AbortError') toast('Teilen nicht möglich: ' + (e.message || e.name), true); }
 };
 
 // ---------- Eingabe ----------
@@ -478,7 +481,7 @@ async function tryAutoSend() { try { if (gToken && gExpires > Date.now() + 60e3)
 async function autoSync() { gButton(); if (GOOGLE_CLIENT_ID && gToken && gExpires > Date.now() + 60e3) { try { await gSync(true); } catch { /* still */ } await tryAutoSend(); gButton(); } }
 
 // ---------- Start ----------
-const APP_VERSION = '2.0';
+const APP_VERSION = '2.1';
 function net() { $('net').textContent = navigator.onLine ? '' : 'ohne Netz'; $('net').classList.toggle('off', !navigator.onLine); }
 addEventListener('online', () => { net(); autoSync(); }); addEventListener('offline', net); net();
 paintIcons();
