@@ -221,8 +221,9 @@ $('pull').onchange = async ev => {
   const file = ev.target.files?.[0]; ev.target.value = ''; $('pull-hint').hidden = true;
   if (!file) return;
   let data;
-  try { data = JSON.parse(await file.text()); } catch { return toast('Das ist nicht die Datei „ORC-Fangbuch fürs Handy“.', true); }
-  if (data?.typ !== 'orc-fangbuch-stand' || !Array.isArray(data.entries)) return toast('Das ist nicht die Datei „ORC-Fangbuch fürs Handy“.', true);
+  try { data = JSON.parse(await file.text()); } catch { return toast('Falsche Datei. Bitte in Drive › Startseite › „Fangbuch fürs Handy“ die einzige Datei dort wählen.', true); }
+  if (data?.typ === 'orc-fangbuch') return toast('Das ist eine Datei, die du selbst vom Handy gesendet hast. Bitte im Ordner „Fangbuch fürs Handy“ die Datei dort wählen.', true);
+  if (data?.typ !== 'orc-fangbuch-stand' || !Array.isArray(data.entries)) return toast('Falsche Datei. Bitte in Drive › Startseite › „Fangbuch fürs Handy“ die einzige Datei dort wählen.', true);
   const local = new Map((await all()).map(f => [f.id, f]));
   let neu = 0, geaendert = 0, weg = 0, behalten = 0;
   const keys = ['date', 'time', 'fish', 'weight', 'length', 'bait', 'lake', 'spot', 'rig', 'released', 'note', 'lat', 'lon', 'weather', 'created'];
