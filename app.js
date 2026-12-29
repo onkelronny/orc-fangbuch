@@ -8,6 +8,7 @@ const ICONS = {
   send: '<path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z"/><path d="M20.7 3.3 9.34 14.66"/>',
   camera: '<path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/>',
   'map-pin': '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+  download: '<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',
   fish: '<path d="M6.5 12c.94-3.46 4.94-6 8.5-6s6.06 2.54 7 6c-.94 3.47-3.44 6-7 6s-7.56-2.53-8.5-6"/><path d="M18 12v.5"/><path d="M16 17.93a9.77 9.77 0 0 1 0-11.86"/><path d="M7 10.67C7 8 5.58 5.97 2.73 5.5c-1 1.5-1 5 .23 6.5-1.24 1.5-1.24 5-.23 6.5C5.58 18.03 7 16 7 13.33"/>',
 };
 function icon(name) {
@@ -201,6 +202,35 @@ $('send').onclick = async () => {
   for (const f of open) { f.sentAt = t; await put(f); }
   render();
   if (ok) toast(open.length === 1 ? '1 Fang gesendet.' : `${open.length} Fänge gesendet.`);
+};
+
+// ---------- Vom ORC holen ----------
+// ORC legt bei jeder Änderung „ORC-Fangbuch fürs Handy.txt“ in Drive (Startseite) ab. Die Datei hier auswählen:
+// Was am PC geändert wurde, kommt aufs Handy; am PC Gelöschtes verschwindet. Noch nicht gesendete Handy-Änderungen bleiben.
+$('pull').onclick = () => { $('pull-hint').hidden = false; };
+$('pull').onchange = async ev => {
+  const file = ev.target.files?.[0]; ev.target.value = ''; $('pull-hint').hidden = true;
+  if (!file) return;
+  let data;
+  try { data = JSON.parse(await file.text()); } catch { return toast('Das ist nicht die Datei „ORC-Fangbuch fürs Handy“.', true); }
+  if (data?.typ !== 'orc-fangbuch-stand' || !Array.isArray(data.entries)) return toast('Das ist nicht die Datei „ORC-Fangbuch fürs Handy“.', true);
+  const local = new Map((await all()).map(f => [f.id, f]));
+  let neu = 0, geaendert = 0, weg = 0, behalten = 0;
+  const keys = ['date', 'time', 'fish', 'weight', 'length', 'bait', 'lake', 'spot', 'rig', 'released', 'note', 'lat', 'lon', 'weather', 'created'];
+  for (const e of data.entries) {
+    if (!e?.id) continue;
+    const f = local.get(e.id);
+    if (f && (!f.sentAt || f.updated > f.sentAt)) { behalten++; continue; } // Handy-Änderung noch nicht im ORC → nicht überschreiben
+    const stamp = e.updated || data.exported;
+    if (f && keys.every(k => JSON.stringify(f[k] ?? null) === JSON.stringify(e[k] ?? null))) continue;
+    const g = { ...(f || { photoData: null }), id: e.id, updated: stamp, sentAt: stamp };
+    for (const k of keys) g[k] = e[k] ?? null;
+    await put(g); f ? geaendert++ : neu++;
+  }
+  for (const id of data.deleted || []) { const f = local.get(id); if (f && f.sentAt && !(f.updated > f.sentAt)) { await del(id); weg++; } }
+  await render();
+  const parts = [neu && `${neu} neu`, geaendert && `${geaendert} geändert`, weg && `${weg} gelöscht`].filter(Boolean);
+  toast((parts.length ? 'Vom ORC übernommen: ' + parts.join(', ') + '.' : 'Alles schon auf dem neuesten Stand.') + (behalten ? ` ${behalten} noch nicht gesendete Handy-Änderung(en) behalten.` : ''));
 };
 
 // ---------- Start ----------

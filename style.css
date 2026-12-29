@@ -48,3 +48,6 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); }
 .toast { position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); background: #23281b; border: 1px solid var(--accent); border-radius: 12px; padding: 12px 14px; opacity: 0; transform: translateY(10px); transition: .2s; pointer-events: none; z-index: 10; }
 .toast.show { opacity: 1; transform: none; } .toast.bad { border-color: var(--bad); }
 .fang .noimg svg { width: 30px; height: 30px; }
+.lhead { display: flex; align-items: center; justify-content: space-between; margin: 22px 0 8px; } .lhead h2 { margin: 0; }
+.pull { position: relative; display: inline-flex; flex-direction: row; align-items: center; gap: 6px; color: var(--accent); font-size: 13px; border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; }
+.pull svg { width: 16px; height: 16px; } .pull input { position: absolute; inset: 0; opacity: 0; }

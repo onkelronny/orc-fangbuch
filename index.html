@@ -27,7 +27,10 @@
     <p class="muted small">Im Teilen-Menü <b>Drive</b> wählen und den Ordner <b>Startseite › fangbuch-import</b> nehmen. ORC übernimmt die Fänge dann von selbst.</p>
   </section>
 
-  <h2>Meine Fänge</h2>
+  <div class="lhead"><h2>Meine Fänge</h2>
+    <label class="pull"><span data-icon="download"></span> Vom ORC holen<input type="file" id="pull" accept="text/plain,.txt,application/json"></label>
+  </div>
+  <p id="pull-hint" class="muted small" hidden>In Drive den Ordner <b>Startseite</b> öffnen und <b>ORC-Fangbuch fürs Handy</b> wählen.</p>
   <div id="list"></div>
   <p id="empty" class="muted">Noch keine Fänge auf diesem Handy. Petri Heil!</p>
 </main>
