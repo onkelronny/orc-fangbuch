@@ -196,7 +196,7 @@ $('send').onclick = async () => {
   }
   if (!ok) { // Ersatz: Datei herunterladen, dann in der Drive-App hochladen
     const a = el('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click(); a.remove();
-    toast('Datei gespeichert. Bitte in der Drive-App in „Startseite › fangbuch-import“ hochladen.');
+    toast('Datei gespeichert. Bitte in der Drive-App in „Startseite › VOM HANDY“ hochladen.');
   }
   const t = new Date().toISOString();
   for (const f of open) { f.sentAt = t; await put(f); }
@@ -205,7 +205,7 @@ $('send').onclick = async () => {
 };
 
 // ---------- Vom ORC holen ----------
-// ORC legt bei jeder Änderung „ORC-Fangbuch fürs Handy.txt“ in Drive (Startseite) ab. Die Datei hier auswählen:
+// ORC legt bei jeder Änderung „Fangbuch.txt“ in Drive (Startseite › ZUM HANDY) ab. Die Datei hier auswählen:
 // Was am PC geändert wurde, kommt aufs Handy; am PC Gelöschtes verschwindet. Noch nicht gesendete Handy-Änderungen bleiben.
 $('pull').onclick = () => { $('pull-hint').hidden = false; };
 // Beim Öffnen erinnern, wenn länger als 12 Std. nicht geholt (eine Web-App darf Drive nicht selbst lesen)
@@ -221,9 +221,9 @@ $('pull').onchange = async ev => {
   const file = ev.target.files?.[0]; ev.target.value = ''; $('pull-hint').hidden = true;
   if (!file) return;
   let data;
-  try { data = JSON.parse(await file.text()); } catch { return toast('Falsche Datei. Bitte in Drive › Startseite › „Fangbuch fürs Handy“ die einzige Datei dort wählen.', true); }
-  if (data?.typ === 'orc-fangbuch') return toast('Das ist eine Datei, die du selbst vom Handy gesendet hast. Bitte im Ordner „Fangbuch fürs Handy“ die Datei dort wählen.', true);
-  if (data?.typ !== 'orc-fangbuch-stand' || !Array.isArray(data.entries)) return toast('Falsche Datei. Bitte in Drive › Startseite › „Fangbuch fürs Handy“ die einzige Datei dort wählen.', true);
+  try { data = JSON.parse(await file.text()); } catch { return toast('Falsche Datei. Bitte in Drive › Startseite › „ZUM HANDY“ die Datei „Fangbuch“ wählen.', true); }
+  if (data?.typ === 'orc-fangbuch') return toast('Das ist eine Datei, die du selbst vom Handy gesendet hast. Bitte im Ordner „ZUM HANDY“ die Datei „Fangbuch“ wählen.', true);
+  if (data?.typ !== 'orc-fangbuch-stand' || !Array.isArray(data.entries)) return toast('Falsche Datei. Bitte in Drive › Startseite › „ZUM HANDY“ die Datei „Fangbuch“ wählen.', true);
   const local = new Map((await all()).map(f => [f.id, f]));
   let neu = 0, geaendert = 0, weg = 0, behalten = 0;
   const keys = ['date', 'time', 'fish', 'weight', 'length', 'bait', 'lake', 'spot', 'rig', 'released', 'note', 'lat', 'lon', 'weather', 'created'];
