@@ -9,6 +9,7 @@ const ICONS = {
   camera: '<path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/>',
   'map-pin': '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
   refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98"/><path d="m15.41 6.51-6.82 3.98"/>',
   download: '<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',
   fish: '<path d="M6.5 12c.94-3.46 4.94-6 8.5-6s6.06 2.54 7 6c-.94 3.47-3.44 6-7 6s-7.56-2.53-8.5-6"/><path d="M18 12v.5"/><path d="M16 17.93a9.77 9.77 0 0 1 0-11.86"/><path d="M7 10.67C7 8 5.58 5.97 2.73 5.5c-1 1.5-1 5 .23 6.5-1.24 1.5-1.24 5-.23 6.5C5.58 18.03 7 16 7 13.33"/>',
 };
@@ -102,7 +103,7 @@ async function render() {
   $('empty').hidden = FAENGE.length > 0;
   for (const f of FAENGE) {
     const c = el('button', 'card fang'); c.type = 'button';
-    if (f.photoData) { const i = el('img'); i.src = f.photoData; i.alt = ''; c.append(i); } else { const n = el('div', 'noimg'); n.append(icon('fish')); c.append(n); }
+    if (f.photoData) { const i = el('img'); i.src = f.photoData; i.alt = 'Foto ansehen'; i.onclick = ev => { ev.stopPropagation(); openViewer(f.id); }; c.append(i); } else { const n = el('div', 'noimg'); n.append(icon('fish')); c.append(n); }
     const mid = el('div');
     mid.append(el('div', 't', [f.fish || 'Karpfen', f.weight != null ? fmt(f.weight, 2) + ' kg' : '', f.length != null ? fmt(f.length, 0) + ' cm' : ''].filter(Boolean).join(' · ')));
     const d = new Date(f.date + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' });
@@ -126,6 +127,84 @@ function fillLists() {
   const uniq = k => [...new Set(FAENGE.map(f => f[k]).filter(Boolean))].slice(0, 30);
   for (const [id, k] of [['lakes', 'lake'], ['baits', 'bait'], ['rigs', 'rig']]) { const dl = $(id); dl.replaceChildren(...uniq(k).map(v => { const o = el('option'); o.value = v; return o; })); }
 }
+
+// ---------- Bildbetrachter ----------
+// Tippen aufs Foto = Vollbild. Wischen links/rechts = nächster Fang, zwei Finger oder Doppeltipp = Zoom,
+// nach unten wischen, × oder Zurück-Taste = schließen.
+let VIEW = [], vi = 0, zoom = 1, panX = 0, panY = 0;
+function openViewer(id) {
+  VIEW = FAENGE.filter(f => f.photoData);
+  vi = Math.max(0, VIEW.findIndex(f => f.id === id));
+  $('viewer').hidden = false; document.body.classList.add('noscroll');
+  history.pushState({ viewer: 1 }, '');
+  showView();
+}
+function closeViewer(fromHistory = false) {
+  if ($('viewer').hidden) return;
+  $('viewer').hidden = true; document.body.classList.remove('noscroll');
+  if (!fromHistory && history.state?.viewer) history.back();
+}
+addEventListener('popstate', () => closeViewer(true));
+function caption(f) {
+  const d = new Date(f.date + 'T12:00:00').toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  return { t: [f.fish || 'Karpfen', f.weight != null ? fmt(f.weight, 2) + ' kg' : '', f.length != null ? fmt(f.length, 0) + ' cm' : ''].filter(Boolean).join(' · '),
+    s: [d + (f.time ? ', ' + f.time : ''), f.lake, f.bait ? 'Köder: ' + f.bait : ''].filter(Boolean).join(' · ') };
+}
+function showView() {
+  const f = VIEW[vi]; if (!f) return closeViewer();
+  zoom = 1; panX = panY = 0; applyZoom();
+  $('v-img').src = f.photoData;
+  const c = caption(f); $('v-t').textContent = c.t; $('v-s').textContent = c.s;
+  $('v-n').textContent = VIEW.length > 1 ? `${vi + 1} / ${VIEW.length}` : '';
+  $('v-prev').hidden = vi === 0; $('v-next').hidden = vi >= VIEW.length - 1;
+}
+function applyZoom() { $('v-img').style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`; $('v-cap').classList.toggle('dim', zoom > 1); }
+const step = d => { const n = vi + d; if (n >= 0 && n < VIEW.length) { vi = n; showView(); } };
+$('v-prev').onclick = () => step(-1); $('v-next').onclick = () => step(1); $('v-close').onclick = () => closeViewer();
+addEventListener('keydown', e => { if ($('viewer').hidden) return; if (e.key === 'ArrowLeft') step(-1); if (e.key === 'ArrowRight') step(1); if (e.key === 'Escape') closeViewer(); });
+(() => {
+  const st = $('v-stage'); let p = new Map(), start = null, pinch = null, lastTap = 0;
+  const dist = () => { const [a, b] = [...p.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  st.addEventListener('pointerdown', e => {
+    st.setPointerCapture(e.pointerId); p.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (p.size === 2) { pinch = { d: dist(), z: zoom }; start = null; }
+    else if (p.size === 1) start = { x: e.clientX, y: e.clientY, px: panX, py: panY, t: Date.now() };
+  });
+  st.addEventListener('pointermove', e => {
+    if (!p.has(e.pointerId)) return; p.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && p.size === 2) { zoom = Math.min(5, Math.max(1, pinch.z * dist() / pinch.d)); if (zoom === 1) panX = panY = 0; applyZoom(); return; }
+    if (start && zoom > 1) { panX = start.px + e.clientX - start.x; panY = start.py + e.clientY - start.y; applyZoom(); }
+    else if (start) { $('v-img').style.transform = `translate(${e.clientX - start.x}px, ${Math.max(0, e.clientY - start.y)}px)`; }
+  });
+  const end = e => {
+    if (!p.has(e.pointerId)) return; p.delete(e.pointerId);
+    if (pinch) { if (p.size < 2) pinch = null; return; }
+    if (!start) return;
+    const dx = e.clientX - start.x, dy = e.clientY - start.y, quick = Date.now() - start.t < 250;
+    if (zoom === 1) {
+      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1);
+      else if (dy > 100 && dy > Math.abs(dx)) return closeViewer();
+      applyZoom();
+    }
+    if (quick && Math.abs(dx) < 10 && Math.abs(dy) < 10) { // Tipp
+      if (Date.now() - lastTap < 300) { zoom = zoom > 1 ? 1 : 2.5; panX = panY = 0; applyZoom(); lastTap = 0; }
+      else lastTap = Date.now();
+    }
+    start = null;
+  };
+  st.addEventListener('pointerup', end); st.addEventListener('pointercancel', end);
+})();
+// Teilen: Foto mit Beschriftung an WhatsApp & Co. schicken
+$('v-share').onclick = async () => {
+  const f = VIEW[vi]; if (!f) return;
+  try {
+    const blob = await (await fetch(f.photoData)).blob();
+    const file = new File([blob], `Fang-${f.date}.jpg`, { type: 'image/jpeg' });
+    const c = caption(f);
+    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], text: `${c.t} · ${new Date(f.date + 'T12:00:00').toLocaleDateString('de-DE')}` }); // ohne See und Köder: der Spot bleibt geheim
+    else toast('Teilen geht auf diesem Gerät nicht.', true);
+  } catch (e) { if (e.name !== 'AbortError') toast('Teilen nicht möglich.', true); }
+};
 
 // ---------- Eingabe ----------
 let editing = null, photo = null, pos = null, photoChanged = false;
@@ -399,7 +478,7 @@ async function tryAutoSend() { try { if (gToken && gExpires > Date.now() + 60e3)
 async function autoSync() { gButton(); if (GOOGLE_CLIENT_ID && gToken && gExpires > Date.now() + 60e3) { try { await gSync(true); } catch { /* still */ } await tryAutoSend(); gButton(); } }
 
 // ---------- Start ----------
-const APP_VERSION = '1.9';
+const APP_VERSION = '2.0';
 function net() { $('net').textContent = navigator.onLine ? '' : 'ohne Netz'; $('net').classList.toggle('off', !navigator.onLine); }
 addEventListener('online', () => { net(); autoSync(); }); addEventListener('offline', net); net();
 paintIcons();
