@@ -208,6 +208,15 @@ $('send').onclick = async () => {
 // ORC legt bei jeder Änderung „ORC-Fangbuch fürs Handy.txt“ in Drive (Startseite) ab. Die Datei hier auswählen:
 // Was am PC geändert wurde, kommt aufs Handy; am PC Gelöschtes verschwindet. Noch nicht gesendete Handy-Änderungen bleiben.
 $('pull').onclick = () => { $('pull-hint').hidden = false; };
+// Beim Öffnen erinnern, wenn länger als 12 Std. nicht geholt (eine Web-App darf Drive nicht selbst lesen)
+function pullReminder() {
+  const last = Number(localStorage.lastPull || 0), snooze = localStorage.pullSnooze === ymd(new Date());
+  const show = !snooze && Date.now() - last > 12 * 3600e3;
+  $('pullbox').hidden = !show;
+  if (show) $('pull-age').textContent = last ? 'Zuletzt geholt: ' + new Date(last).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'Noch nie geholt.';
+}
+$('pull-later').onclick = () => { localStorage.pullSnooze = ymd(new Date()); pullReminder(); };
+$('pull2').onchange = ev => $('pull').onchange(ev);
 $('pull').onchange = async ev => {
   const file = ev.target.files?.[0]; ev.target.value = ''; $('pull-hint').hidden = true;
   if (!file) return;
@@ -228,6 +237,7 @@ $('pull').onchange = async ev => {
     await put(g); f ? geaendert++ : neu++;
   }
   for (const id of data.deleted || []) { const f = local.get(id); if (f && f.sentAt && !(f.updated > f.sentAt)) { await del(id); weg++; } }
+  localStorage.lastPull = Date.now(); pullReminder();
   await render();
   const parts = [neu && `${neu} neu`, geaendert && `${geaendert} geändert`, weg && `${weg} gelöscht`].filter(Boolean);
   toast((parts.length ? 'Vom ORC übernommen: ' + parts.join(', ') + '.' : 'Alles schon auf dem neuesten Stand.') + (behalten ? ` ${behalten} noch nicht gesendete Handy-Änderung(en) behalten.` : ''));
@@ -237,6 +247,8 @@ $('pull').onchange = async ev => {
 function net() { $('net').textContent = navigator.onLine ? '' : 'ohne Netz'; $('net').classList.toggle('off', !navigator.onLine); }
 addEventListener('online', net); addEventListener('offline', net); net();
 paintIcons();
+pullReminder();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pullReminder(); });
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 render();

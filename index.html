@@ -21,6 +21,12 @@
 <main>
   <button id="new" class="big"><span data-icon="plus"></span> Neuer Fang</button>
 
+  <section id="pullbox" class="card pullbox" hidden>
+    <div><b>Neues vom ORC?</b> <span class="muted" id="pull-age"></span></div>
+    <label class="pull big-pull"><span data-icon="download"></span> Jetzt vom ORC holen<input type="file" id="pull2" accept="text/plain,.txt,application/json"></label>
+    <button type="button" id="pull-later" class="link">Heute nicht</button>
+  </section>
+
   <section id="sendbox" class="card send" hidden>
     <div><b id="open-n">0 Fänge</b> noch nicht im ORC</div>
     <button id="send" class="primary"><span data-icon="send"></span> An ORC senden</button>
