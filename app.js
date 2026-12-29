@@ -83,9 +83,9 @@ async function weatherFor(f) {
 }
 
 // ---------- Foto verkleinern ----------
-async function shrink(file) {
+async function shrink(file, max = 1600) {
   const bmp = await createImageBitmap(file);
-  const s = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.82);
@@ -122,7 +122,7 @@ function fillLists() {
 }
 
 // ---------- Eingabe ----------
-let editing = null, photo = null, pos = null;
+let editing = null, photo = null, pos = null, photoChanged = false;
 function openDlg(f = null) {
   editing = f; const F = $('form'); F.reset(); $('err').hidden = true;
   F.querySelectorAll('.req').forEach(x => x.classList.remove('req'));
@@ -134,7 +134,7 @@ function openDlg(f = null) {
   F.elements.weight.value = v.weight != null ? String(v.weight).replace('.', ',') : '';
   F.elements.laenge.value = v.length != null ? String(v.length).replace('.', ',') : '';
   F.elements.released.checked = v.released !== false;
-  photo = f?.photoData || null; showPhoto();
+  photo = f?.photoData || null; photoChanged = false; showPhoto();
   pos = f && f.lat != null ? { lat: f.lat, lon: f.lon } : null;
   $('gps-txt').textContent = pos ? 'Standort gespeichert' : '';
   $('del').hidden = !f;
@@ -148,8 +148,8 @@ function locate(quiet) {
   navigator.geolocation.getCurrentPosition(p => { pos = { lat: Math.round(p.coords.latitude * 1e5) / 1e5, lon: Math.round(p.coords.longitude * 1e5) / 1e5 }; $('gps-txt').textContent = 'Standort gespeichert'; },
     () => { if (!quiet) $('gps-txt').textContent = 'Standort nicht verfügbar'; }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
 }
-$('photo').onchange = async e => { const file = e.target.files?.[0]; if (!file) return; try { photo = await shrink(file); showPhoto(); } catch { toast('Foto konnte nicht gelesen werden.', true); } e.target.value = ''; };
-$('photo-del').onclick = () => { photo = null; showPhoto(); };
+$('photo').onchange = async e => { const file = e.target.files?.[0]; if (!file) return; try { photo = await shrink(file); photoChanged = true; showPhoto(); } catch { toast('Foto konnte nicht gelesen werden.', true); } e.target.value = ''; };
+$('photo-del').onclick = () => { photo = null; photoChanged = true; showPhoto(); };
 $('gps').onclick = () => locate(false);
 $('close').onclick = () => $('dlg').close();
 $('new').onclick = () => openDlg();
@@ -171,6 +171,7 @@ $('form').onsubmit = async ev => {
     id: editing?.id || uuid(), date: F.date.value, time: F.time.value, fish: F.fish.value.trim() || 'Karpfen', weight, length,
     bait: F.bait.value.trim(), lake: F.lake.value.trim(), spot: F.spot.value.trim(), rig: F.rig.value.trim(), released: F.released.checked,
     note: F.note.value.trim(), lat: pos?.lat ?? null, lon: pos?.lon ?? null, photoData: photo,
+    orcPhoto: editing?.orcPhoto || '', photoFromOrc: !!(editing?.photoFromOrc && !photoChanged && photo),
     weather: editing?.weather || null, created: editing?.created || new Date().toISOString(), updated: new Date().toISOString(), sentAt: editing?.sentAt || null,
   };
   const changed = !editing || ['date', 'time', 'lake', 'lat'].some(k => editing[k] !== f[k]);
@@ -187,7 +188,7 @@ $('send').onclick = async () => {
   // Fehlendes Wetter jetzt nachholen, wenn Netz da ist
   for (const f of open) if (!f.weather) { try { f.weather = await weatherFor(f); if (f.weather) await put(f); } catch { /* ORC holt es nach */ } }
   const now = new Date();
-  const data = { typ: 'orc-fangbuch', version: 1, exported: now.toISOString(), entries: open.map(({ sentAt, ...e }) => e) };
+  const data = { typ: 'orc-fangbuch', version: 1, exported: now.toISOString(), entries: open.map(({ sentAt, orcPhoto, photoFromOrc, ...e }) => photoFromOrc ? { ...e, photoData: undefined } : e) };
   const name = `faenge-${ymd(now)}-${pad(now.getHours())}${pad(now.getMinutes())}.txt`;
   const file = new File([JSON.stringify(data)], name, { type: 'text/plain' });
   let ok = false;
@@ -236,9 +237,10 @@ async function applyStand(text, quiet = false) {
     const f = local.get(e.id);
     if (f && (!f.sentAt || f.updated > f.sentAt)) { behalten++; continue; } // Handy-Änderung noch nicht im ORC → nicht überschreiben
     const stamp = e.updated || data.exported;
-    if (f && keys.every(k => JSON.stringify(f[k] ?? null) === JSON.stringify(e[k] ?? null))) continue;
+    if (f && (f.orcPhoto || '') === (e.photo || '') && keys.every(k => JSON.stringify(f[k] ?? null) === JSON.stringify(e[k] ?? null))) continue;
     const g = { ...(f || { photoData: null }), id: e.id, updated: stamp, sentAt: stamp };
     for (const k of keys) g[k] = e[k] ?? null;
+    g.orcPhoto = e.photo || '';
     await put(g); f ? geaendert++ : neu++;
   }
   for (const id of data.deleted || []) { const f = local.get(id); if (f && f.sentAt && !(f.updated > f.sentAt)) { await del(id); weg++; } }
@@ -254,7 +256,7 @@ async function applyStand(text, quiet = false) {
 // und liest Startseite › ZUM HANDY › Fangbuch.txt selbst. Google gibt einer Web-App den Zugang je 1 Std.
 const GOOGLE_CLIENT_ID = window.ORC_CONFIG?.googleClientId || '';
 let gToken = null, gExpires = 0, tokenClient = null;
-try { const t = JSON.parse(sessionStorage.gTok || 'null'); if (t && t.exp > Date.now() + 60e3) { gToken = t.tok; gExpires = t.exp; } } catch { /* nichts */ }
+try { const t = JSON.parse(localStorage.gTok || 'null'); if (t && t.exp > Date.now() + 60e3) { gToken = t.tok; gExpires = t.exp; } } catch { /* nichts */ }
 function gReady() { return !!(window.google?.accounts?.oauth2); }
 function gButton() {
   const on = !!GOOGLE_CLIENT_ID;
@@ -273,7 +275,7 @@ function getToken() {
     tokenClient.callback = r => {
       if (r.error) return no(new Error('Google hat die Anmeldung nicht erlaubt (' + r.error + ').'));
       gToken = r.access_token; gExpires = Date.now() + (Number(r.expires_in) || 3600) * 1000;
-      sessionStorage.gTok = JSON.stringify({ tok: gToken, exp: gExpires }); localStorage.gConnected = '1';
+      localStorage.gTok = JSON.stringify({ tok: gToken, exp: gExpires }); localStorage.gConnected = '1';
       ok(gToken);
     };
     tokenClient.error_callback = e => no(new Error(e?.type === 'popup_closed' ? 'Anmeldung abgebrochen.' : 'Anmeldung nicht möglich.'));
@@ -282,7 +284,7 @@ function getToken() {
 }
 async function gapi(url, tok) {
   const r = await fetch(url, { headers: { Authorization: 'Bearer ' + tok } });
-  if (r.status === 401) { gToken = null; sessionStorage.removeItem('gTok'); throw new Error('Google-Zugang abgelaufen. Bitte nochmal tippen.'); }
+  if (r.status === 401) { gToken = null; localStorage.removeItem('gTok'); throw new Error('Google-Zugang abgelaufen. Bitte nochmal tippen.'); }
   if (!r.ok) throw new Error('Google Drive antwortet nicht (' + r.status + ').');
   return r;
 }
@@ -295,11 +297,27 @@ async function gSync(quiet = false) {
   let file = null;
   for (const d of dirs) { const f = (await list(`${gq(d.id)} in parents and name contains ${gq('Fangbuch')} and trashed = false`))[0]; if (f && (!file || f.modifiedTime > file.modifiedTime)) file = f; }
   if (!file) { if (!quiet) toast('In Drive gibt es noch keinen Ordner „ZUM HANDY“ mit „Fangbuch“. Bitte ORC am PC aktualisieren und das Fangbuch einmal öffnen.', true); return; }
-  if (quiet && localStorage.gLastFile === file.id + file.modifiedTime) return; // nichts Neues
+  if (quiet && localStorage.gLastFile === file.id + file.modifiedTime) return gPhotos(tok, list); // Stand unverändert
   const text = await (await gapi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`, tok)).text();
   await applyStand(text, quiet);
   localStorage.gLastFile = file.id + file.modifiedTime;
+  await gPhotos(tok, list);
   localStorage.lastPull = Date.now();
+}
+// Fotos der ORC-Fänge aus Drive (Startseite › fangbuch-fotos) holen und fürs Handy verkleinern
+async function gPhotos(tok, list) {
+  const need = (await all()).filter(f => f.orcPhoto && (!f.photoData || (f.photoFromOrc && f.photoName !== f.orcPhoto)) && !(f.photoData && !f.photoFromOrc));
+  let n = 0;
+  for (const f of need.slice(0, 40)) {
+    try {
+      const hit = (await list(`name = ${gq(f.orcPhoto)} and trashed = false`))[0];
+      if (!hit) continue;
+      const blob = await (await gapi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(hit.id)}?alt=media`, tok)).blob();
+      f.photoData = await shrink(blob, 1200); f.photoFromOrc = true; f.photoName = f.orcPhoto;
+      await put(f); n++;
+    } catch { /* nächstes Mal */ }
+  }
+  if (n) { await render(); toast(n === 1 ? '1 Foto vom ORC geholt.' : `${n} Fotos vom ORC geholt.`); }
 }
 $('gsync').onclick = async () => {
   $('gsync').disabled = true;
