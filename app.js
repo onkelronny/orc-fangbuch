@@ -92,6 +92,9 @@ async function shrink(file, max = 1600) {
 }
 
 // ---------- Liste ----------
+// Status: „im ORC“ erst, wenn der Fang im Stand vom ORC wieder auftaucht. Gesendet, aber noch nicht bestätigt = „unterwegs“.
+const isOpen = f => !f.sentAt || f.updated > f.sentAt;
+const isUnconfirmed = f => !isOpen(f) && f.inOrc === false;
 let FAENGE = [];
 async function render() {
   FAENGE = (await all()).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
@@ -106,12 +109,12 @@ async function render() {
     mid.append(el('div', 's', `${d}${f.time ? ', ' + f.time : ''} · ${f.lake}`));
     mid.append(el('div', 's', 'Köder: ' + f.bait));
     c.append(mid);
-    const open = !f.sentAt || f.updated > f.sentAt;
-    c.append(el('span', 'badge ' + (open ? 'open' : 'done'), open ? 'nicht gesendet' : 'im ORC'));
+    const open = isOpen(f), wait = isUnconfirmed(f);
+    c.append(el('span', 'badge ' + (open ? 'open' : wait ? 'wait' : 'done'), open ? 'nicht gesendet' : wait ? 'unterwegs' : 'im ORC'));
     c.onclick = () => openDlg(f);
     L.append(c);
   }
-  const n = FAENGE.filter(f => !f.sentAt || f.updated > f.sentAt).length;
+  const n = FAENGE.filter(f => isOpen(f) || isUnconfirmed(f)).length;
   $('sendbox').hidden = n === 0;
   $('open-n').textContent = n === 1 ? '1 Fang' : `${n} Fänge`;
   fillLists();
@@ -183,14 +186,14 @@ $('form').onsubmit = async ev => {
 };
 
 // ---------- An ORC senden ----------
-const openFaenge = () => FAENGE.filter(f => !f.sentAt || f.updated > f.sentAt);
+const openFaenge = () => FAENGE.filter(f => isOpen(f) || (isUnconfirmed(f) && Date.now() - Date.parse(f.sentAt) > 120e3));
 function exportFile(open) {
   const now = new Date();
   const data = { typ: 'orc-fangbuch', version: 1, exported: now.toISOString(), entries: open.map(({ sentAt, orcPhoto, photoFromOrc, photoName, ...e }) => photoFromOrc ? { ...e, photoData: undefined } : e) };
   return { name: `ORC-Fang-${ymd(now)}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.txt`, text: JSON.stringify(data) };
 }
 $('send').onclick = async () => {
-  const open = FAENGE.filter(f => !f.sentAt || f.updated > f.sentAt);
+  const open = FAENGE.filter(f => isOpen(f) || isUnconfirmed(f));
   if (!open.length) return;
   // Fehlendes Wetter jetzt nachholen, wenn Netz da ist
   for (const f of open) if (!f.weather) { try { f.weather = await weatherFor(f); if (f.weather) await put(f); } catch { /* ORC holt es nach */ } }
@@ -206,7 +209,7 @@ $('send').onclick = async () => {
     toast('Datei gespeichert. Bitte in der Drive-App in „Startseite › VOM HANDY“ hochladen.');
   }
   const t = new Date().toISOString();
-  for (const f of open) { f.sentAt = t; await put(f); }
+  for (const f of open) { f.sentAt = t; f.inOrc = false; await put(f); }
   render();
   if (ok) toast(open.length === 1 ? '1 Fang gesendet.' : `${open.length} Fänge gesendet.`);
 };
@@ -237,13 +240,20 @@ async function applyStand(text, quiet = false) {
   const local = new Map((await all()).map(f => [f.id, f]));
   let neu = 0, geaendert = 0, weg = 0, behalten = 0;
   const keys = ['date', 'time', 'fish', 'weight', 'length', 'bait', 'lake', 'spot', 'rig', 'released', 'note', 'lat', 'lon', 'weather', 'created'];
+  const inStand = new Set(data.entries.map(e => e?.id));
+  const gone = new Set(data.deleted || []);
+  for (const f of local.values()) {
+    const has = inStand.has(f.id);
+    if (has && f.inOrc !== true) { f.inOrc = true; await put(f); }
+    else if (!has && !gone.has(f.id) && !isOpen(f) && f.inOrc !== false) { f.inOrc = false; await put(f); } // gesendet, aber im ORC (noch) nicht da
+  }
   for (const e of data.entries) {
     if (!e?.id) continue;
     const f = local.get(e.id);
     if (f && (!f.sentAt || f.updated > f.sentAt)) { behalten++; if ((f.orcPhoto || '') !== (e.photo || '')) { f.orcPhoto = e.photo || ''; await put(f); } continue; } // Handy-Änderung noch nicht im ORC → nicht überschreiben, nur Fotoverweis merken
     const stamp = e.updated || data.exported;
     if (f && (f.orcPhoto || '') === (e.photo || '') && keys.every(k => JSON.stringify(f[k] ?? null) === JSON.stringify(e[k] ?? null))) continue;
-    const g = { ...(f || { photoData: null }), id: e.id, updated: stamp, sentAt: stamp };
+    const g = { ...(f || { photoData: null }), id: e.id, updated: stamp, sentAt: stamp, inOrc: true };
     for (const k of keys) g[k] = e[k] ?? null;
     g.orcPhoto = e.photo || '';
     await put(g); f ? geaendert++ : neu++;
@@ -367,9 +377,9 @@ async function gUpload(quiet = false) {
   if (r.status === 401 || r.status === 403) { if (r.status === 401) { gToken = null; localStorage.removeItem('gTok'); } throw new Error('Senden nicht erlaubt (' + r.status + '). Bitte „Verbinden“ tippen und das Anlegen von Dateien erlauben.'); }
   if (!r.ok) throw new Error('Senden an Drive fehlgeschlagen (' + r.status + ').');
   const t = new Date().toISOString();
-  for (const f of open) { f.sentAt = t; await put(f); }
+  for (const f of open) { f.sentAt = t; f.inOrc = false; await put(f); }
   await render();
-  toast(open.length === 1 ? '1 Fang automatisch an ORC gesendet.' : `${open.length} Fänge automatisch an ORC gesendet.`);
+  toast((open.length === 1 ? '1 Fang an Drive gesendet.' : `${open.length} Fänge an Drive gesendet.`) + ' „im ORC“ erscheint, sobald ORC am PC sie übernommen hat.');
   return true;
 }
 async function tryAutoSend() { try { if (gToken && gExpires > Date.now() + 60e3) await gUpload(true); } catch (e) { toast(e.message, true); } }
@@ -378,7 +388,7 @@ async function tryAutoSend() { try { if (gToken && gExpires > Date.now() + 60e3)
 async function autoSync() { gButton(); if (GOOGLE_CLIENT_ID && gToken && gExpires > Date.now() + 60e3) { try { await gSync(true); } catch { /* still */ } await tryAutoSend(); gButton(); } }
 
 // ---------- Start ----------
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 function net() { $('net').textContent = navigator.onLine ? '' : 'ohne Netz'; $('net').classList.toggle('off', !navigator.onLine); }
 addEventListener('online', () => { net(); autoSync(); }); addEventListener('offline', net); net();
 paintIcons();
