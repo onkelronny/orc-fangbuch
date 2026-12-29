@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f110d">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.open-meteo.com https://archive-api.open-meteo.com https://geocoding-api.open-meteo.com; style-src 'self'; script-src 'self'; font-src 'self'; manifest-src 'self'">
+<title>Fangbuch · ORC</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <img src="icon.svg" alt="" class="logo">
+  <div class="brand"><b>Fangbuch</b><small>ORC · fürs Handy</small></div>
+  <span id="net" class="net"></span>
+</header>
+
+<main>
+  <button id="new" class="big"><span data-icon="plus"></span> Neuer Fang</button>
+
+  <section id="sendbox" class="card send" hidden>
+    <div><b id="open-n">0 Fänge</b> noch nicht im ORC</div>
+    <button id="send" class="primary"><span data-icon="send"></span> An ORC senden</button>
+    <p class="muted small">Im Teilen-Menü <b>Drive</b> wählen und den Ordner <b>Startseite › fangbuch-import</b> nehmen. ORC übernimmt die Fänge dann von selbst.</p>
+  </section>
+
+  <h2>Meine Fänge</h2>
+  <div id="list"></div>
+  <p id="empty" class="muted">Noch keine Fänge auf diesem Handy. Petri Heil!</p>
+</main>
+
+<dialog id="dlg">
+  <form id="form" method="dialog" novalidate>
+    <div class="dlg-head"><b id="dlg-title">Neuer Fang</b><button type="button" class="x" id="close" aria-label="Schließen">×</button></div>
+    <label class="photo" id="photo-lbl">
+      <img id="photo-img" alt="" hidden>
+      <span id="photo-hint"><span data-icon="camera"></span> Foto aufnehmen oder wählen</span>
+      <input type="file" id="photo" accept="image/*">
+    </label>
+    <button type="button" id="photo-del" class="link" hidden>Foto entfernen</button>
+    <div class="row">
+      <label>Datum<input type="date" name="date" required></label>
+      <label>Uhrzeit<input type="time" name="time"></label>
+    </div>
+    <div class="row">
+      <label>Fisch<input name="fish" list="fishes" value="Karpfen"></label>
+      <label class="chk"><input type="checkbox" name="released" checked> zurückgesetzt</label>
+    </div>
+    <div class="row">
+      <label>Gewicht (kg)<input name="weight" inputmode="decimal" placeholder="z. B. 14,5"></label>
+      <label>Länge (cm)<input name="laenge" inputmode="decimal"></label>
+    </div>
+    <label>See / Ort *<input name="lake" list="lakes" required></label>
+    <label>Spot<textarea name="spot" rows="2" placeholder="z. B. Schilfkante links vom Steg, 80 m"></textarea></label>
+    <label>Köder *<input name="bait" list="baits" required></label>
+    <label>Montage<input name="rig" list="rigs"></label>
+    <label>Notiz<textarea name="note" rows="2"></textarea></label>
+    <div class="gps"><button type="button" id="gps" class="ghost"><span data-icon="map-pin"></span> Standort merken</button><span id="gps-txt" class="muted small"></span></div>
+    <p id="err" class="err" hidden></p>
+    <div class="dlg-foot">
+      <button type="button" id="del" class="ghost danger" hidden>Löschen</button>
+      <button type="submit" class="primary">Speichern</button>
+    </div>
+  </form>
+</dialog>
+<datalist id="fishes"><option>Karpfen</option><option>Spiegelkarpfen</option><option>Schuppenkarpfen</option><option>Graskarpfen</option><option>Schleie</option><option>Brasse</option><option>Wels</option><option>Hecht</option><option>Zander</option><option>Aal</option></datalist>
+<datalist id="lakes"></datalist><datalist id="baits"></datalist><datalist id="rigs"></datalist>
+<div id="toast" class="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>

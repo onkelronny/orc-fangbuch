@@ -1,0 +1,212 @@
+// ORC Fangbuch fürs Handy. Fänge bleiben auf dem Handy (IndexedDB), bis sie mit „An ORC senden“
+// als Datei über das Teilen-Menü in Google Drive (Startseite › fangbuch-import) landen. ORC liest sie dort ein.
+// Keine Konten, keine Server: Netz wird nur fürs Wetter (Open-Meteo) gebraucht. Alle Inhalte nur als Text eingesetzt.
+'use strict';
+const $ = id => document.getElementById(id);
+const ICONS = {
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  send: '<path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z"/><path d="M20.7 3.3 9.34 14.66"/>',
+  camera: '<path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/>',
+  'map-pin': '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+  fish: '<path d="M6.5 12c.94-3.46 4.94-6 8.5-6s6.06 2.54 7 6c-.94 3.47-3.44 6-7 6s-7.56-2.53-8.5-6"/><path d="M18 12v.5"/><path d="M16 17.93a9.77 9.77 0 0 1 0-11.86"/><path d="M7 10.67C7 8 5.58 5.97 2.73 5.5c-1 1.5-1 5 .23 6.5-1.24 1.5-1.24 5-.23 6.5C5.58 18.03 7 16 7 13.33"/>',
+};
+function icon(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
+  s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
+  s.innerHTML = ICONS[name] || ''; return s; // nur feste, eigene Symbole
+}
+const paintIcons = (r = document) => r.querySelectorAll('[data-icon]').forEach(x => { if (!x.firstChild) x.replaceWith(icon(x.dataset.icon)); });
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+let tt; function toast(t, bad = false) { const x = $('toast'); x.textContent = t; x.classList.toggle('bad', bad); x.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => x.classList.remove('show'), bad ? 6000 : 3200); }
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const addDays = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return ymd(d); };
+const numIn = (v, min, max) => { const s = String(v ?? '').trim().replace(',', '.'); if (!s) return null; const x = Number(s); return Number.isFinite(x) && x >= min && x <= max ? Math.round(x * 100) / 100 : NaN; };
+const fmt = (n, d = 1) => Number(n).toLocaleString('de-DE', { maximumFractionDigits: d });
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
+
+// ---------- Speicher (IndexedDB) ----------
+let dbp;
+function db() {
+  return dbp ||= new Promise((ok, no) => {
+    const r = indexedDB.open('orc-fangbuch', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('faenge', { keyPath: 'id' });
+    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  });
+}
+async function tx(mode, fn) {
+  const d = await db();
+  return new Promise((ok, no) => { const t = d.transaction('faenge', mode); const s = t.objectStore('faenge'); const out = fn(s); t.oncomplete = () => ok(out?.result ?? out); t.onerror = () => no(t.error); });
+}
+const all = () => tx('readonly', s => s.getAll());
+const put = e => tx('readwrite', s => s.put(e));
+const del = id => tx('readwrite', s => s.delete(id));
+
+// ---------- Mond (wie in ORC) ----------
+function moonPhase(date) {
+  const syn = 29.530588853, ref = Date.UTC(2000, 0, 6, 18, 14);
+  const age = (((date - ref) / 864e5) % syn + syn) % syn;
+  const illum = (1 - Math.cos(2 * Math.PI * age / syn)) / 2;
+  const names = [['Neumond', '🌑'], ['Zunehmende Sichel', '🌒'], ['Erstes Viertel', '🌓'], ['Zunehmender Mond', '🌔'], ['Vollmond', '🌕'], ['Abnehmender Mond', '🌖'], ['Letztes Viertel', '🌗'], ['Abnehmende Sichel', '🌘']];
+  const [name, ic] = names[Math.round(age / syn * 8) % 8];
+  return { name, icon: ic, illum };
+}
+
+// ---------- Wetter (Open-Meteo, gleiche Felder wie ORC) ----------
+async function geocode(name) {
+  const q = new URL('https://geocoding-api.open-meteo.com/v1/search');
+  q.search = new URLSearchParams({ name, count: 1, language: 'de', countryCode: 'DE' });
+  const d = await (await fetch(q)).json();
+  const r = d.results?.[0]; return r ? { lat: r.latitude, lon: r.longitude, name: r.name } : null;
+}
+async function weatherFor(f) {
+  if (!navigator.onLine) return null;
+  const today = ymd(new Date());
+  if (f.date > today) return null;
+  let place = f.lat != null ? { lat: f.lat, lon: f.lon, name: 'Standort am Wasser' } : await geocode(f.lake);
+  if (!place) return null;
+  const age = (Date.parse(today) - Date.parse(f.date)) / 864e5;
+  const q = new URL(age <= 85 ? 'https://api.open-meteo.com/v1/forecast' : 'https://archive-api.open-meteo.com/v1/archive');
+  q.search = new URLSearchParams({ latitude: place.lat, longitude: place.lon, timezone: 'auto', start_date: addDays(f.date, -1), end_date: f.date,
+    hourly: 'temperature_2m,pressure_msl,wind_speed_10m,wind_direction_10m,cloud_cover,precipitation,weather_code' });
+  const H = (await (await fetch(q)).json()).hourly || {};
+  const i = (H.time || []).indexOf(`${f.date}T${(f.time || '12:00').slice(0, 2)}:00`);
+  if (i < 0 || H.pressure_msl?.[i] == null) return null;
+  const at = k => H[k]?.[i];
+  const m = moonPhase(new Date(`${f.date}T${f.time || '12:00'}:00`));
+  return { temp: at('temperature_2m'), pressure: at('pressure_msl'), trend3: H.pressure_msl[i - 3] != null ? at('pressure_msl') - H.pressure_msl[i - 3] : null,
+    wind: at('wind_speed_10m'), windDir: at('wind_direction_10m'), clouds: at('cloud_cover'), rain: [0, 1, 2].reduce((s, k) => s + (H.precipitation?.[i - k] || 0), 0),
+    code: at('weather_code'), moon: m.name, moonIcon: m.icon, illum: m.illum, place: place.name, source: 'handy' };
+}
+
+// ---------- Foto verkleinern ----------
+async function shrink(file) {
+  const bmp = await createImageBitmap(file);
+  const s = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.82);
+}
+
+// ---------- Liste ----------
+let FAENGE = [];
+async function render() {
+  FAENGE = (await all()).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+  const L = $('list'); L.replaceChildren();
+  $('empty').hidden = FAENGE.length > 0;
+  for (const f of FAENGE) {
+    const c = el('button', 'card fang'); c.type = 'button';
+    if (f.photoData) { const i = el('img'); i.src = f.photoData; i.alt = ''; c.append(i); } else { const n = el('div', 'noimg'); n.append(icon('fish')); c.append(n); }
+    const mid = el('div');
+    mid.append(el('div', 't', [f.fish || 'Karpfen', f.weight != null ? fmt(f.weight, 2) + ' kg' : '', f.length != null ? fmt(f.length, 0) + ' cm' : ''].filter(Boolean).join(' · ')));
+    const d = new Date(f.date + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' });
+    mid.append(el('div', 's', `${d}${f.time ? ', ' + f.time : ''} · ${f.lake}`));
+    mid.append(el('div', 's', 'Köder: ' + f.bait));
+    c.append(mid);
+    const open = !f.sentAt || f.updated > f.sentAt;
+    c.append(el('span', 'badge ' + (open ? 'open' : 'done'), open ? 'nicht gesendet' : 'im ORC'));
+    c.onclick = () => openDlg(f);
+    L.append(c);
+  }
+  const n = FAENGE.filter(f => !f.sentAt || f.updated > f.sentAt).length;
+  $('sendbox').hidden = n === 0;
+  $('open-n').textContent = n === 1 ? '1 Fang' : `${n} Fänge`;
+  fillLists();
+}
+function fillLists() {
+  const uniq = k => [...new Set(FAENGE.map(f => f[k]).filter(Boolean))].slice(0, 30);
+  for (const [id, k] of [['lakes', 'lake'], ['baits', 'bait'], ['rigs', 'rig']]) { const dl = $(id); dl.replaceChildren(...uniq(k).map(v => { const o = el('option'); o.value = v; return o; })); }
+}
+
+// ---------- Eingabe ----------
+let editing = null, photo = null, pos = null;
+function openDlg(f = null) {
+  editing = f; const F = $('form'); F.reset(); $('err').hidden = true;
+  F.querySelectorAll('.req').forEach(x => x.classList.remove('req'));
+  const now = new Date(), last = FAENGE[0];
+  $('dlg-title').textContent = f ? 'Fang bearbeiten' : 'Neuer Fang';
+  const v = f || { date: ymd(now), time: `${pad(now.getHours())}:${pad(now.getMinutes())}`, fish: 'Karpfen', released: true,
+    lake: last?.lake || '', spot: last && last.date >= addDays(ymd(now), -4) ? last.spot : '', bait: last?.bait || '', rig: last?.rig || '' };
+  for (const k of ['date', 'time', 'fish', 'lake', 'spot', 'bait', 'rig', 'note']) F.elements[k].value = v[k] ?? '';
+  F.elements.weight.value = v.weight != null ? String(v.weight).replace('.', ',') : '';
+  F.elements.laenge.value = v.length != null ? String(v.length).replace('.', ',') : '';
+  F.elements.released.checked = v.released !== false;
+  photo = f?.photoData || null; showPhoto();
+  pos = f && f.lat != null ? { lat: f.lat, lon: f.lon } : null;
+  $('gps-txt').textContent = pos ? 'Standort gespeichert' : '';
+  $('del').hidden = !f;
+  $('dlg').showModal();
+  if (!f) locate(true);
+}
+function showPhoto() { $('photo-img').hidden = !photo; if (photo) $('photo-img').src = photo; $('photo-hint').hidden = !!photo; $('photo-del').hidden = !photo; }
+function locate(quiet) {
+  if (!navigator.geolocation) return;
+  if (!quiet) $('gps-txt').textContent = 'Suche Standort …';
+  navigator.geolocation.getCurrentPosition(p => { pos = { lat: Math.round(p.coords.latitude * 1e5) / 1e5, lon: Math.round(p.coords.longitude * 1e5) / 1e5 }; $('gps-txt').textContent = 'Standort gespeichert'; },
+    () => { if (!quiet) $('gps-txt').textContent = 'Standort nicht verfügbar'; }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+}
+$('photo').onchange = async e => { const file = e.target.files?.[0]; if (!file) return; try { photo = await shrink(file); showPhoto(); } catch { toast('Foto konnte nicht gelesen werden.', true); } e.target.value = ''; };
+$('photo-del').onclick = () => { photo = null; showPhoto(); };
+$('gps').onclick = () => locate(false);
+$('close').onclick = () => $('dlg').close();
+$('new').onclick = () => openDlg();
+$('del').onclick = async () => {
+  if (!editing || !confirmDel()) return;
+  await del(editing.id); $('dlg').close(); toast('Fang vom Handy entfernt. Im ORC bleibt er, falls schon gesendet.'); render();
+};
+let delArmed = 0; function confirmDel() { if (Date.now() - delArmed < 4000) return true; delArmed = Date.now(); toast('Zum Löschen nochmal auf „Löschen“ tippen.'); return false; }
+$('form').onsubmit = async ev => {
+  ev.preventDefault();
+  const F = ev.target.elements, miss = [];
+  F.weight.classList.remove('req'); F.laenge.classList.remove('req');
+  for (const k of ['date', 'lake', 'bait']) { const bad = !F[k].value.trim(); F[k].classList.toggle('req', bad); if (bad) miss.push(k); }
+  const weight = numIn(F.weight.value, 0.01, 200), length = numIn(F.laenge.value, 1, 300);
+  if (Number.isNaN(weight)) { F.weight.classList.add('req'); miss.push('w'); }
+  if (Number.isNaN(length)) { F.laenge.classList.add('req'); miss.push('l'); }
+  if (miss.length) { $('err').textContent = 'Bitte die rot markierten Felder ausfüllen bzw. prüfen.'; $('err').hidden = false; return; }
+  const f = {
+    id: editing?.id || uuid(), date: F.date.value, time: F.time.value, fish: F.fish.value.trim() || 'Karpfen', weight, length,
+    bait: F.bait.value.trim(), lake: F.lake.value.trim(), spot: F.spot.value.trim(), rig: F.rig.value.trim(), released: F.released.checked,
+    note: F.note.value.trim(), lat: pos?.lat ?? null, lon: pos?.lon ?? null, photoData: photo,
+    weather: editing?.weather || null, created: editing?.created || new Date().toISOString(), updated: new Date().toISOString(), sentAt: editing?.sentAt || null,
+  };
+  const changed = !editing || ['date', 'time', 'lake', 'lat'].some(k => editing[k] !== f[k]);
+  $('dlg').close();
+  if (changed || !f.weather) { try { f.weather = await weatherFor(f); } catch { f.weather = null; } }
+  await put(f); render();
+  toast(f.weather ? 'Gespeichert, mit Wetter.' : 'Gespeichert. Das Wetter holt ORC später nach.');
+};
+
+// ---------- An ORC senden ----------
+$('send').onclick = async () => {
+  const open = FAENGE.filter(f => !f.sentAt || f.updated > f.sentAt);
+  if (!open.length) return;
+  // Fehlendes Wetter jetzt nachholen, wenn Netz da ist
+  for (const f of open) if (!f.weather) { try { f.weather = await weatherFor(f); if (f.weather) await put(f); } catch { /* ORC holt es nach */ } }
+  const now = new Date();
+  const data = { typ: 'orc-fangbuch', version: 1, exported: now.toISOString(), entries: open.map(({ sentAt, ...e }) => e) };
+  const name = `faenge-${ymd(now)}-${pad(now.getHours())}${pad(now.getMinutes())}.txt`;
+  const file = new File([JSON.stringify(data)], name, { type: 'text/plain' });
+  let ok = false;
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'Fänge für ORC' }); ok = true; }
+    catch (e) { if (e.name === 'AbortError') return toast('Abgebrochen. Die Fänge bleiben auf dem Handy.'); }
+  }
+  if (!ok) { // Ersatz: Datei herunterladen, dann in der Drive-App hochladen
+    const a = el('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click(); a.remove();
+    toast('Datei gespeichert. Bitte in der Drive-App in „Startseite › fangbuch-import“ hochladen.');
+  }
+  const t = new Date().toISOString();
+  for (const f of open) { f.sentAt = t; await put(f); }
+  render();
+  if (ok) toast(open.length === 1 ? '1 Fang gesendet.' : `${open.length} Fänge gesendet.`);
+};
+
+// ---------- Start ----------
+function net() { $('net').textContent = navigator.onLine ? '' : 'ohne Netz'; $('net').classList.toggle('off', !navigator.onLine); }
+addEventListener('online', net); addEventListener('offline', net); net();
+paintIcons();
+navigator.storage?.persist?.();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+render();
