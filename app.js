@@ -313,7 +313,7 @@ async function gPhotos(tok, list) {
       const hit = (await list(`name = ${gq(f.orcPhoto)} and trashed = false`))[0];
       if (!hit) continue;
       const blob = await (await gapi(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(hit.id)}?alt=media`, tok)).blob();
-      f.photoData = await shrink(blob, 1200); f.photoFromOrc = true; f.photoName = f.orcPhoto;
+      f.photoData = await shrink(blob, 1600); f.photoFromOrc = true; f.photoName = f.orcPhoto;
       await put(f); n++;
     } catch { /* nächstes Mal */ }
   }
