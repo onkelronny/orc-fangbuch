@@ -97,24 +97,63 @@ async function shrink(file, max = 1600) {
 const isOpen = f => !f.sentAt || f.updated > f.sentAt;
 const isUnconfirmed = f => !isOpen(f) && f.inOrc === false;
 let FAENGE = [];
+// Gruppieren & Filtern (Auswahl bleibt gespeichert)
+const GROUPS = { jahr: ['Jahr', f => f.date.slice(0, 4)], monat: ['Monat', f => f.date.slice(0, 7)], see: ['See', f => f.lake || '–'], fisch: ['Fisch', f => f.fish || 'Karpfen'], koeder: ['Köder', f => f.bait || '–'], rig: ['Montage', f => f.rig || 'ohne Montage'], keine: ['Keine', () => ''] };
+const FILTERS = { fJahr: f => f.date.slice(0, 4), fSee: f => f.lake || '–', fFisch: f => f.fish || 'Karpfen', fKoeder: f => f.bait || '–', fRig: f => f.rig || 'ohne Montage' };
+const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+const groupLabel = (g, k) => g === 'monat' ? `${MONTHS[+k.slice(5) - 1]} ${k.slice(0, 4)}` : k;
+let closedGroups = new Set(JSON.parse(localStorage.closedGroups || '[]'));
+function card(f) {
+  const c = el('button', 'card fang'); c.type = 'button';
+  if (f.photoData) { const i = el('img'); i.src = f.photoData; i.alt = 'Foto ansehen'; i.onclick = ev => { ev.stopPropagation(); openViewer(f.id); }; c.append(i); } else { const n = el('div', 'noimg'); n.append(icon('fish')); c.append(n); }
+  const mid = el('div');
+  mid.append(el('div', 't', [f.fish || 'Karpfen', f.weight != null ? fmt(f.weight, 2) + ' kg' : '', f.length != null ? fmt(f.length, 0) + ' cm' : ''].filter(Boolean).join(' · ')));
+  const d = new Date(f.date + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' });
+  mid.append(el('div', 's', `${d}${f.time ? ', ' + f.time : ''} · ${f.lake}`));
+  mid.append(el('div', 's', 'Köder: ' + f.bait));
+  c.append(mid);
+  const open = isOpen(f), wait = isUnconfirmed(f);
+  c.append(el('span', 'badge ' + (open ? 'open' : wait ? 'wait' : 'done'), open ? 'nicht gesendet' : wait ? 'unterwegs' : 'im ORC'));
+  c.onclick = () => openDlg(f);
+  return c;
+}
+function fillFilters() {
+  for (const [id, fn] of Object.entries(FILTERS)) {
+    const sel = $(id), cur = localStorage[id] || '';
+    const vals = [...new Set(FAENGE.map(fn))].sort((a, b) => id === 'fJahr' ? b.localeCompare(a) : a.localeCompare(b, 'de'));
+    const first = el('option', '', { fJahr: 'Alle Jahre', fSee: 'Alle Seen', fFisch: 'Alle Fische', fKoeder: 'Alle Köder', fRig: 'Alle Montagen' }[id]); first.value = '';
+    sel.replaceChildren(first, ...vals.map(v => { const o = el('option', '', v); o.value = v; return o; }));
+    sel.value = vals.includes(cur) ? cur : '';
+  }
+  for (const b of document.querySelectorAll('#grp button')) b.classList.toggle('on', b.dataset.g === (localStorage.groupBy || 'jahr'));
+}
 async function render() {
   FAENGE = (await all()).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
   const L = $('list'); L.replaceChildren();
   $('empty').hidden = FAENGE.length > 0;
-  for (const f of FAENGE) {
-    const c = el('button', 'card fang'); c.type = 'button';
-    if (f.photoData) { const i = el('img'); i.src = f.photoData; i.alt = 'Foto ansehen'; i.onclick = ev => { ev.stopPropagation(); openViewer(f.id); }; c.append(i); } else { const n = el('div', 'noimg'); n.append(icon('fish')); c.append(n); }
-    const mid = el('div');
-    mid.append(el('div', 't', [f.fish || 'Karpfen', f.weight != null ? fmt(f.weight, 2) + ' kg' : '', f.length != null ? fmt(f.length, 0) + ' cm' : ''].filter(Boolean).join(' · ')));
-    const d = new Date(f.date + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' });
-    mid.append(el('div', 's', `${d}${f.time ? ', ' + f.time : ''} · ${f.lake}`));
-    mid.append(el('div', 's', 'Köder: ' + f.bait));
-    c.append(mid);
-    const open = isOpen(f), wait = isUnconfirmed(f);
-    c.append(el('span', 'badge ' + (open ? 'open' : wait ? 'wait' : 'done'), open ? 'nicht gesendet' : wait ? 'unterwegs' : 'im ORC'));
-    c.onclick = () => openDlg(f);
-    L.append(c);
+  $('tools').hidden = FAENGE.length < 2;
+  fillFilters();
+  const shown = FAENGE.filter(f => Object.entries(FILTERS).every(([id, fn]) => !$(id).value || fn(f) === $(id).value));
+  const g = GROUPS[localStorage.groupBy] ? localStorage.groupBy : 'jahr';
+  const sum = list => { const top = list.filter(f => f.weight != null).sort((a, b) => b.weight - a.weight)[0]; return (list.length === 1 ? '1 Fang' : `${list.length} Fänge`) + (top ? ` · schwerster ${fmt(top.weight, 2)} kg` : ''); };
+  $('fcount').textContent = shown.length === FAENGE.length ? '' : `${shown.length} von ${FAENGE.length} Fängen`;
+  if (g === 'keine' || FAENGE.length < 2) { for (const f of shown) L.append(card(f)); }
+  else {
+    const groups = new Map();
+    for (const f of shown) { const k = GROUPS[g][1](f); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f); }
+    let keys = [...groups.keys()];
+    if (g === 'jahr' || g === 'monat') keys.sort((a, b) => b.localeCompare(a));
+    else keys.sort((a, b) => groups.get(b).length - groups.get(a).length || a.localeCompare(b, 'de')); // häufigste zuerst
+    for (const k of keys) {
+      const det = el('details', 'grp'), id = g + ':' + k;
+      det.open = !closedGroups.has(id);
+      const sm = el('summary'); sm.append(el('b', '', groupLabel(g, k)), el('span', 'muted', sum(groups.get(k))));
+      det.append(sm, ...groups.get(k).map(card));
+      det.addEventListener('toggle', () => { det.open ? closedGroups.delete(id) : closedGroups.add(id); localStorage.closedGroups = JSON.stringify([...closedGroups].slice(-200)); });
+      L.append(det);
+    }
   }
+  if (FAENGE.length && !shown.length) L.append(el('p', 'muted', 'Keine Fänge für diese Auswahl.'));
   // „unterwegs“ braucht kein Zutun (wird bei Bedarf selbst neu gesendet) → Sendefeld nur für wirklich offene Fänge
   const n = FAENGE.filter(f => isOpen(f) || (isUnconfirmed(f) && !localStorage.gCanWrite)).length;
   const auto = !!(GOOGLE_CLIENT_ID && localStorage.gCanWrite);
@@ -123,6 +162,9 @@ async function render() {
   $('open-n').textContent = n === 1 ? '1 Fang' : `${n} Fänge`;
   fillLists();
 }
+document.querySelectorAll('#grp button').forEach(b => b.onclick = () => { localStorage.groupBy = b.dataset.g; render(); });
+for (const id of Object.keys(FILTERS)) $(id).onchange = () => { localStorage[id] = $(id).value; render(); };
+$('freset').onclick = () => { for (const id of Object.keys(FILTERS)) localStorage[id] = ''; render(); };
 function fillLists() {
   const uniq = k => [...new Set(FAENGE.map(f => f[k]).filter(Boolean))].slice(0, 30);
   for (const [id, k] of [['lakes', 'lake'], ['baits', 'bait'], ['rigs', 'rig']]) { const dl = $(id); dl.replaceChildren(...uniq(k).map(v => { const o = el('option'); o.value = v; return o; })); }
@@ -133,7 +175,7 @@ function fillLists() {
 // nach unten wischen, × oder Zurück-Taste = schließen.
 let VIEW = [], vi = 0, zoom = 1, panX = 0, panY = 0;
 function openViewer(id) {
-  VIEW = FAENGE.filter(f => f.photoData);
+  VIEW = FAENGE.filter(f => f.photoData && Object.entries(FILTERS).every(([fid, fn]) => !$(fid).value || fn(f) === $(fid).value));
   vi = Math.max(0, VIEW.findIndex(f => f.id === id));
   $('viewer').hidden = false; document.body.classList.add('noscroll');
   history.pushState({ viewer: 1 }, '');
@@ -481,7 +523,7 @@ async function tryAutoSend() { try { if (gToken && gExpires > Date.now() + 60e3)
 async function autoSync() { gButton(); if (GOOGLE_CLIENT_ID && gToken && gExpires > Date.now() + 60e3) { try { await gSync(true); } catch { /* still */ } await tryAutoSend(); gButton(); } }
 
 // ---------- Start ----------
-const APP_VERSION = '2.1';
+const APP_VERSION = '2.2';
 function net() { $('net').textContent = navigator.onLine ? '' : 'ohne Netz'; $('net').classList.toggle('off', !navigator.onLine); }
 addEventListener('online', () => { net(); autoSync(); }); addEventListener('offline', net); net();
 paintIcons();
