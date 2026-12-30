@@ -1,0 +1,17 @@
+/* Fangstatistik – gemeinsam für ORC und Handy-App */
+.fs-card { background: var(--card, rgba(14,17,11,.52)); border: 1px solid var(--line, rgba(230,240,200,.1)); border-radius: 12px; padding: 14px 16px; backdrop-filter: blur(14px); }
+.fs-card h3 { margin: 0 0 10px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--accent, #a4b25a); }
+.fs-top { grid-column: 1 / -1; }
+.fs-best { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px 18px; }
+.fs-best li { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; align-items: baseline; }
+.fs-best .fs-k { grid-column: 1 / -1; font-size: 11.5px; color: var(--muted, #a3a895); }
+.fs-best b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-best .fs-m, .fs-n, .fs-w, .fs-note { font-size: 12px; color: var(--muted, #a3a895); }
+.fs-row { margin-bottom: 10px; }
+.fs-row-top { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+.fs-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-n { white-space: nowrap; }
+.fs-bar { height: 6px; border-radius: 99px; background: rgba(255,255,255,.06); margin: 4px 0 2px; overflow: hidden; }
+.fs-bar i { display: block; height: 100%; border-radius: 99px; background: var(--accent, #a4b25a); }
+.fs-note { margin: 6px 0 0; }
+.fs-empty { color: var(--muted, #a3a895); }

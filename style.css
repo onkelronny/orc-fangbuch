@@ -84,3 +84,9 @@ details.grp > summary::-webkit-details-marker { display: none; }
 details.grp > summary b { font-size: 16px; } details.grp > summary b::before { content: '▸ '; color: var(--accent); } details.grp[open] > summary b::before { content: '▾ '; }
 details.grp > summary span { font-size: 12.5px; text-align: right; }
 .filters select { grid-column: span 2; } .filters select:nth-child(n+4) { grid-column: span 3; }
+/* Ansicht Fänge / Statistik */
+.view-sw { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 99px; background: var(--card); }
+.view-sw button { border: 0; background: none; color: var(--muted); border-radius: 99px; padding: 8px; font-weight: 600; }
+.view-sw button.on { background: var(--accent); color: #14170f; }
+.fs-list { display: grid; gap: 10px; }
+.fs-list .fs-best { grid-template-columns: 1fr 1fr; gap: 8px 14px; }

@@ -110,7 +110,7 @@ function card(f) {
   mid.append(el('div', 't', [f.fish || 'Karpfen', f.weight != null ? fmt(f.weight, 2) + ' kg' : '', f.length != null ? fmt(f.length, 0) + ' cm' : ''].filter(Boolean).join(' · ')));
   const d = new Date(f.date + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' });
   mid.append(el('div', 's', `${d}${f.time ? ', ' + f.time : ''} · ${f.lake}`));
-  mid.append(el('div', 's', ['Köder: ' + f.bait, f.rig, f.lead, f.depth != null ? fmt(f.depth, 1) + ' m' : ''].filter(Boolean).join(' · ')));
+  mid.append(el('div', 's', ['Köder: ' + f.bait, f.rig, f.lead, f.depth != null ? fmt(f.depth, 1) + ' m' : '', f.baited ? 'Futterplatz' : ''].filter(Boolean).join(' · ')));
   c.append(mid);
   const open = isOpen(f), wait = isUnconfirmed(f);
   c.append(el('span', 'badge ' + (open ? 'open' : wait ? 'wait' : 'done'), open ? 'nicht gesendet' : wait ? 'unterwegs' : 'im ORC'));
@@ -137,13 +137,18 @@ async function render() {
   const g = GROUPS[localStorage.groupBy] ? localStorage.groupBy : 'jahr';
   const sum = list => { const top = list.filter(f => f.weight != null).sort((a, b) => b.weight - a.weight)[0]; return (list.length === 1 ? '1 Fang' : `${list.length} Fänge`) + (top ? ` · schwerster ${fmt(top.weight, 2)} kg` : ''); };
   $('fcount').textContent = shown.length === FAENGE.length ? '' : `${shown.length} von ${FAENGE.length} Fängen`;
-  if (g === 'keine' || FAENGE.length < 2) { for (const f of shown) L.append(card(f)); }
+  const stats = localStorage.view === 'stats' && FAENGE.length >= 2;
+  $('grp').hidden = stats;
+  document.querySelectorAll('.view-sw button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'stats') === stats));
+  if (stats) { L.className = 'fs-list'; renderFangStats(L, shown, { maxRows: 6 }); }
+  else if (g === 'keine' || FAENGE.length < 2) { L.className = ''; for (const f of shown) L.append(card(f)); }
   else {
     const groups = new Map();
     for (const f of shown) { const k = GROUPS[g][1](f); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f); }
     let keys = [...groups.keys()];
     if (g === 'jahr' || g === 'monat') keys.sort((a, b) => b.localeCompare(a));
     else keys.sort((a, b) => groups.get(b).length - groups.get(a).length || a.localeCompare(b, 'de')); // häufigste zuerst
+    L.className = '';
     for (const k of keys) {
       const det = el('details', 'grp'), id = g + ':' + k;
       det.open = !closedGroups.has(id);
@@ -153,7 +158,7 @@ async function render() {
       L.append(det);
     }
   }
-  if (FAENGE.length && !shown.length) L.append(el('p', 'muted', 'Keine Fänge für diese Auswahl.'));
+  if (FAENGE.length && !shown.length && !stats) L.append(el('p', 'muted', 'Keine Fänge für diese Auswahl.'));
   // „unterwegs“ braucht kein Zutun (wird bei Bedarf selbst neu gesendet) → Sendefeld nur für wirklich offene Fänge
   const n = FAENGE.filter(f => isOpen(f) || (isUnconfirmed(f) && !localStorage.gCanWrite)).length;
   const auto = !!(GOOGLE_CLIENT_ID && localStorage.gCanWrite);
@@ -162,6 +167,7 @@ async function render() {
   $('open-n').textContent = n === 1 ? '1 Fang' : `${n} Fänge`;
   fillLists();
 }
+document.querySelectorAll('.view-sw button').forEach(b => b.onclick = () => { localStorage.view = b.dataset.v; render(); });
 document.querySelectorAll('#grp button').forEach(b => b.onclick = () => { localStorage.groupBy = b.dataset.g; render(); });
 for (const id of Object.keys(FILTERS)) $(id).onchange = () => { localStorage[id] = $(id).value; render(); };
 $('freset').onclick = () => { for (const id of Object.keys(FILTERS)) localStorage[id] = ''; render(); };
@@ -265,6 +271,7 @@ function openDlg(f = null) {
   F.elements.tiefe.value = v.depth != null ? String(v.depth).replace('.', ',') : '';
   F.elements.laenge.value = v.length != null ? String(v.length).replace('.', ',') : '';
   F.elements.released.checked = v.released !== false;
+  F.elements.baited.checked = v.baited === true; F.elements.baited.dataset.unknown = f && f.baited == null ? '1' : '';
   photo = f?.photoData || null; photoChanged = false; showPhoto();
   pos = f && f.lat != null ? { lat: f.lat, lon: f.lon } : null;
   $('gps-txt').textContent = pos ? 'Standort gespeichert' : '';
@@ -282,6 +289,7 @@ function locate(quiet) {
 $('photo').onchange = async e => { const file = e.target.files?.[0]; if (!file) return; try { photo = await shrink(file); photoChanged = true; showPhoto(); } catch { toast('Foto konnte nicht gelesen werden.', true); } e.target.value = ''; };
 $('photo-del').onclick = () => { photo = null; photoChanged = true; showPhoto(); };
 $('gps').onclick = () => locate(false);
+$('form').elements.baited.onchange = e => { e.target.dataset.unknown = ''; };
 $('close').onclick = () => $('dlg').close();
 $('new').onclick = () => openDlg();
 $('del').onclick = async () => {
@@ -302,7 +310,7 @@ $('form').onsubmit = async ev => {
   if (miss.length) { $('err').textContent = 'Bitte die rot markierten Felder ausfüllen bzw. prüfen.'; $('err').hidden = false; return; }
   const f = {
     id: editing?.id || uuid(), date: F.date.value, time: F.time.value, fish: F.fish.value.trim() || 'Karpfen', weight, length,
-    bait: F.bait.value.trim(), lake: F.lake.value.trim(), spot: F.spot.value.trim(), rig: F.rig.value.trim(), lead: F.lead.value.trim(), depth, released: F.released.checked,
+    bait: F.bait.value.trim(), lake: F.lake.value.trim(), spot: F.spot.value.trim(), rig: F.rig.value.trim(), lead: F.lead.value.trim(), depth, baited: F.baited.dataset.unknown && !F.baited.checked ? null : F.baited.checked, released: F.released.checked,
     note: F.note.value.trim(), lat: pos?.lat ?? null, lon: pos?.lon ?? null, photoData: photo,
     orcPhoto: editing?.orcPhoto || '', photoFromOrc: !!(editing?.photoFromOrc && !photoChanged && photo),
     weather: editing?.weather || null, created: editing?.created || new Date().toISOString(), updated: new Date().toISOString(), sentAt: editing?.sentAt || null,
@@ -377,7 +385,7 @@ async function applyStand(text, quiet = false) {
   if (data?.typ !== 'orc-fangbuch-stand' || !Array.isArray(data.entries)) return toast('Falsche Datei. Bitte in Drive › Startseite › „ZUM HANDY“ die Datei „Fangbuch“ wählen.', true);
   const local = new Map((await all()).map(f => [f.id, f]));
   let neu = 0, geaendert = 0, weg = 0, behalten = 0;
-  const keys = ['date', 'time', 'fish', 'weight', 'length', 'bait', 'lake', 'spot', 'rig', 'lead', 'depth', 'released', 'note', 'lat', 'lon', 'weather', 'created'];
+  const keys = ['date', 'time', 'fish', 'weight', 'length', 'bait', 'lake', 'spot', 'rig', 'lead', 'depth', 'baited', 'released', 'note', 'lat', 'lon', 'weather', 'created'];
   const inStand = new Set(data.entries.map(e => e?.id));
   const gone = new Set(data.deleted || []);
   for (const f of local.values()) {
@@ -526,7 +534,7 @@ async function tryAutoSend() { try { if (gToken && gExpires > Date.now() + 60e3)
 async function autoSync() { gButton(); if (GOOGLE_CLIENT_ID && gToken && gExpires > Date.now() + 60e3) { try { await gSync(true); } catch { /* still */ } await tryAutoSend(); gButton(); } }
 
 // ---------- Start ----------
-const APP_VERSION = '2.3';
+const APP_VERSION = '2.4';
 function net() { $('net').textContent = navigator.onLine ? '' : 'ohne Netz'; $('net').classList.toggle('off', !navigator.onLine); }
 addEventListener('online', () => { net(); autoSync(); }); addEventListener('offline', net); net();
 paintIcons();

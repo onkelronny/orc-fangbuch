@@ -10,6 +10,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="fangstatistik.css">
 </head>
 <body>
 <header class="top">
@@ -40,6 +41,7 @@
     <label class="pull"><span data-icon="download"></span> Vom ORC holen<input type="file" id="pull" accept="text/plain"></label>
   </div>
   <div id="tools" class="tools" hidden>
+    <div class="view-sw" role="tablist" aria-label="Ansicht"><button type="button" data-v="list" class="on">Fänge</button><button type="button" data-v="stats">Statistik</button></div>
     <div id="grp" class="grp-btns" role="group" aria-label="Gruppieren nach">
       <span class="muted small">Gruppieren:</span>
       <button type="button" data-g="jahr">Jahr</button><button type="button" data-g="monat">Monat</button><button type="button" data-g="see">See</button><button type="button" data-g="fisch">Fisch</button><button type="button" data-g="koeder">Köder</button><button type="button" data-g="rig">Rig</button><button type="button" data-g="blei">Blei</button><button type="button" data-g="keine">Keine</button>
@@ -85,6 +87,7 @@
       <label>Bleisystem<input name="lead" list="leads" placeholder="z. B. Safety Clip"></label>
       <label>Tiefe (m)<input name="tiefe" inputmode="decimal" placeholder="z. B. 2,5"></label>
     </div>
+    <label class="chk"><input type="checkbox" name="baited"> Futterplatz</label>
     <label>Notiz<textarea name="note" rows="2"></textarea></label>
     <div class="gps"><button type="button" id="gps" class="ghost"><span data-icon="map-pin"></span> Standort merken</button><span id="gps-txt" class="muted small"></span></div>
     <p id="err" class="err" hidden></p>
@@ -107,6 +110,7 @@
 <div id="toast" class="toast" role="status"></div>
 <script src="config.js"></script>
 <script src="https://accounts.google.com/gsi/client" async></script>
+<script src="fangstatistik.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
