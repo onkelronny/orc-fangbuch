@@ -98,8 +98,8 @@ const isOpen = f => !f.sentAt || f.updated > f.sentAt;
 const isUnconfirmed = f => !isOpen(f) && f.inOrc === false;
 let FAENGE = [];
 // Gruppieren & Filtern (Auswahl bleibt gespeichert)
-const GROUPS = { jahr: ['Jahr', f => f.date.slice(0, 4)], monat: ['Monat', f => f.date.slice(0, 7)], see: ['See', f => f.lake || '–'], fisch: ['Fisch', f => f.fish || 'Karpfen'], koeder: ['Köder', f => f.bait || '–'], rig: ['Montage', f => f.rig || 'ohne Montage'], keine: ['Keine', () => ''] };
-const FILTERS = { fJahr: f => f.date.slice(0, 4), fSee: f => f.lake || '–', fFisch: f => f.fish || 'Karpfen', fKoeder: f => f.bait || '–', fRig: f => f.rig || 'ohne Montage' };
+const GROUPS = { jahr: ['Jahr', f => f.date.slice(0, 4)], monat: ['Monat', f => f.date.slice(0, 7)], see: ['See', f => f.lake || '–'], fisch: ['Fisch', f => f.fish || 'Karpfen'], koeder: ['Köder', f => f.bait || '–'], rig: ['Rig', f => f.rig || 'ohne Rig'], blei: ['Bleisystem', f => f.lead || 'ohne Bleisystem'], keine: ['Keine', () => ''] };
+const FILTERS = { fJahr: f => f.date.slice(0, 4), fSee: f => f.lake || '–', fFisch: f => f.fish || 'Karpfen', fKoeder: f => f.bait || '–', fRig: f => f.rig || 'ohne Rig' };
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const groupLabel = (g, k) => g === 'monat' ? `${MONTHS[+k.slice(5) - 1]} ${k.slice(0, 4)}` : k;
 let closedGroups = new Set(JSON.parse(localStorage.closedGroups || '[]'));
@@ -110,7 +110,7 @@ function card(f) {
   mid.append(el('div', 't', [f.fish || 'Karpfen', f.weight != null ? fmt(f.weight, 2) + ' kg' : '', f.length != null ? fmt(f.length, 0) + ' cm' : ''].filter(Boolean).join(' · ')));
   const d = new Date(f.date + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' });
   mid.append(el('div', 's', `${d}${f.time ? ', ' + f.time : ''} · ${f.lake}`));
-  mid.append(el('div', 's', 'Köder: ' + f.bait));
+  mid.append(el('div', 's', ['Köder: ' + f.bait, f.rig, f.lead, f.depth != null ? fmt(f.depth, 1) + ' m' : ''].filter(Boolean).join(' · ')));
   c.append(mid);
   const open = isOpen(f), wait = isUnconfirmed(f);
   c.append(el('span', 'badge ' + (open ? 'open' : wait ? 'wait' : 'done'), open ? 'nicht gesendet' : wait ? 'unterwegs' : 'im ORC'));
@@ -121,7 +121,7 @@ function fillFilters() {
   for (const [id, fn] of Object.entries(FILTERS)) {
     const sel = $(id), cur = localStorage[id] || '';
     const vals = [...new Set(FAENGE.map(fn))].sort((a, b) => id === 'fJahr' ? b.localeCompare(a) : a.localeCompare(b, 'de'));
-    const first = el('option', '', { fJahr: 'Alle Jahre', fSee: 'Alle Seen', fFisch: 'Alle Fische', fKoeder: 'Alle Köder', fRig: 'Alle Montagen' }[id]); first.value = '';
+    const first = el('option', '', { fJahr: 'Alle Jahre', fSee: 'Alle Seen', fFisch: 'Alle Fische', fKoeder: 'Alle Köder', fRig: 'Alle Rigs' }[id]); first.value = '';
     sel.replaceChildren(first, ...vals.map(v => { const o = el('option', '', v); o.value = v; return o; }));
     sel.value = vals.includes(cur) ? cur : '';
   }
@@ -167,7 +167,7 @@ for (const id of Object.keys(FILTERS)) $(id).onchange = () => { localStorage[id]
 $('freset').onclick = () => { for (const id of Object.keys(FILTERS)) localStorage[id] = ''; render(); };
 function fillLists() {
   const uniq = k => [...new Set(FAENGE.map(f => f[k]).filter(Boolean))].slice(0, 30);
-  for (const [id, k] of [['lakes', 'lake'], ['baits', 'bait'], ['rigs', 'rig']]) { const dl = $(id); dl.replaceChildren(...uniq(k).map(v => { const o = el('option'); o.value = v; return o; })); }
+  for (const [id, k] of [['lakes', 'lake'], ['baits', 'bait'], ['rigs', 'rig'], ['leads', 'lead']]) { const dl = $(id); dl.replaceChildren(...uniq(k).map(v => { const o = el('option'); o.value = v; return o; })); }
 }
 
 // ---------- Bildbetrachter ----------
@@ -259,9 +259,10 @@ function openDlg(f = null) {
   const now = new Date(), last = FAENGE[0];
   $('dlg-title').textContent = f ? 'Fang bearbeiten' : 'Neuer Fang';
   const v = f || { date: ymd(now), time: `${pad(now.getHours())}:${pad(now.getMinutes())}`, fish: 'Karpfen', released: true,
-    lake: last?.lake || '', spot: last && last.date >= addDays(ymd(now), -4) ? last.spot : '', bait: last?.bait || '', rig: last?.rig || '' };
-  for (const k of ['date', 'time', 'fish', 'lake', 'spot', 'bait', 'rig', 'note']) F.elements[k].value = v[k] ?? '';
+    lake: last?.lake || '', spot: last && last.date >= addDays(ymd(now), -4) ? last.spot : '', bait: last?.bait || '', rig: last?.rig || '', lead: last?.lead || '', depth: last && last.date >= addDays(ymd(now), -4) ? last.depth : null };
+  for (const k of ['date', 'time', 'fish', 'lake', 'spot', 'bait', 'rig', 'lead', 'note']) F.elements[k].value = v[k] ?? '';
   F.elements.weight.value = v.weight != null ? String(v.weight).replace('.', ',') : '';
+  F.elements.tiefe.value = v.depth != null ? String(v.depth).replace('.', ',') : '';
   F.elements.laenge.value = v.length != null ? String(v.length).replace('.', ',') : '';
   F.elements.released.checked = v.released !== false;
   photo = f?.photoData || null; photoChanged = false; showPhoto();
@@ -291,15 +292,17 @@ let delArmed = 0; function confirmDel() { if (Date.now() - delArmed < 4000) retu
 $('form').onsubmit = async ev => {
   ev.preventDefault();
   const F = ev.target.elements, miss = [];
-  F.weight.classList.remove('req'); F.laenge.classList.remove('req');
+  F.weight.classList.remove('req'); F.laenge.classList.remove('req'); F.tiefe.classList.remove('req');
   for (const k of ['date', 'lake', 'bait']) { const bad = !F[k].value.trim(); F[k].classList.toggle('req', bad); if (bad) miss.push(k); }
   const weight = numIn(F.weight.value, 0.01, 200), length = numIn(F.laenge.value, 1, 300);
   if (Number.isNaN(weight)) { F.weight.classList.add('req'); miss.push('w'); }
   if (Number.isNaN(length)) { F.laenge.classList.add('req'); miss.push('l'); }
+  const depth = numIn(F.tiefe.value, 0.1, 100);
+  if (Number.isNaN(depth)) { F.tiefe.classList.add('req'); miss.push('t'); }
   if (miss.length) { $('err').textContent = 'Bitte die rot markierten Felder ausfüllen bzw. prüfen.'; $('err').hidden = false; return; }
   const f = {
     id: editing?.id || uuid(), date: F.date.value, time: F.time.value, fish: F.fish.value.trim() || 'Karpfen', weight, length,
-    bait: F.bait.value.trim(), lake: F.lake.value.trim(), spot: F.spot.value.trim(), rig: F.rig.value.trim(), released: F.released.checked,
+    bait: F.bait.value.trim(), lake: F.lake.value.trim(), spot: F.spot.value.trim(), rig: F.rig.value.trim(), lead: F.lead.value.trim(), depth, released: F.released.checked,
     note: F.note.value.trim(), lat: pos?.lat ?? null, lon: pos?.lon ?? null, photoData: photo,
     orcPhoto: editing?.orcPhoto || '', photoFromOrc: !!(editing?.photoFromOrc && !photoChanged && photo),
     weather: editing?.weather || null, created: editing?.created || new Date().toISOString(), updated: new Date().toISOString(), sentAt: editing?.sentAt || null,
@@ -374,7 +377,7 @@ async function applyStand(text, quiet = false) {
   if (data?.typ !== 'orc-fangbuch-stand' || !Array.isArray(data.entries)) return toast('Falsche Datei. Bitte in Drive › Startseite › „ZUM HANDY“ die Datei „Fangbuch“ wählen.', true);
   const local = new Map((await all()).map(f => [f.id, f]));
   let neu = 0, geaendert = 0, weg = 0, behalten = 0;
-  const keys = ['date', 'time', 'fish', 'weight', 'length', 'bait', 'lake', 'spot', 'rig', 'released', 'note', 'lat', 'lon', 'weather', 'created'];
+  const keys = ['date', 'time', 'fish', 'weight', 'length', 'bait', 'lake', 'spot', 'rig', 'lead', 'depth', 'released', 'note', 'lat', 'lon', 'weather', 'created'];
   const inStand = new Set(data.entries.map(e => e?.id));
   const gone = new Set(data.deleted || []);
   for (const f of local.values()) {
@@ -523,7 +526,7 @@ async function tryAutoSend() { try { if (gToken && gExpires > Date.now() + 60e3)
 async function autoSync() { gButton(); if (GOOGLE_CLIENT_ID && gToken && gExpires > Date.now() + 60e3) { try { await gSync(true); } catch { /* still */ } await tryAutoSend(); gButton(); } }
 
 // ---------- Start ----------
-const APP_VERSION = '2.2';
+const APP_VERSION = '2.3';
 function net() { $('net').textContent = navigator.onLine ? '' : 'ohne Netz'; $('net').classList.toggle('off', !navigator.onLine); }
 addEventListener('online', () => { net(); autoSync(); }); addEventListener('offline', net); net();
 paintIcons();
